@@ -53,6 +53,9 @@ final class LockStore {
     /// `.none` puts the app back on the global settings.
     func setRule(_ rule: LockRule, for bundleID: String) { rules.setRule(rule, for: bundleID) }
 
+    /// The app has lock options of its own.
+    func hasOwnRule(_ bundleID: String) -> Bool { !rules.rule(for: bundleID).isEmpty }
+
     // Global settings, as Settings and setup show them.
 
     var useTouchID: Bool {
@@ -60,9 +63,9 @@ final class LockStore {
         set { rules.global.useTouchID = newValue }
     }
 
-    var relockWhenLeaving: Bool {
-        get { rules.global.relockWhenLeaving }
-        set { rules.global.relockWhenLeaving = newValue }
+    var relockTiming: RelockTiming {
+        get { rules.global.relockTiming }
+        set { rules.global.relockTiming = newValue }
     }
 
     var fullScreenUnlockDuration: TimeInterval {

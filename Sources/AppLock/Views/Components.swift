@@ -126,6 +126,66 @@ extension View {
     func card(radius: CGFloat = 16) -> some View { modifier(Card(radius: radius)) }
 }
 
+// MARK: - Settings layout
+
+/// A titled card of settings rows, as in Settings and an app's lock options.
+struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.textSecondary)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) { content }
+                .card()
+        }
+    }
+}
+
+/// One setting: title and explanation on the left, its control on the right.
+struct SettingsRow<Accessory: View>: View {
+    let title: String
+    let subtitle: String
+    @ViewBuilder let accessory: Accessory
+
+    init(title: String, subtitle: String, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.subtitle = subtitle
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Typo.bodyMedium)
+                Text(subtitle)
+                    .font(Typo.caption)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            accessory
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+    }
+}
+
+struct SettingsDivider: View {
+    var body: some View {
+        Rectangle().fill(Palette.border).frame(height: 1).padding(.leading, 18)
+    }
+}
+
 /// Fortify's lime fortress shield on the same dark tile used in the app icon.
 struct BrandMark: View {
     var size: CGFloat = 30

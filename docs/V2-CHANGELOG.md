@@ -9,15 +9,113 @@ every change; `CHANGELOG.md` gets the short user-facing summary at release.
 | Step | What | Status |
 |---|---|---|
 | 1 | Shared rules model (groundwork) | Done |
-| 2 | Lock options for each app: relock timing, unlock method, grace period | Next |
+| 2 | Lock options for each app: relock timing, unlock method (grace period folded into relock timing) | Done, waiting for your check in the app |
 | 3 | Idle relock and "Pause locking" | Planned |
 | 4 | More shortcuts: Lock all, Unlock all, Pause | Planned |
 | 5 | Lock profiles | Planned |
 | 6 | Schedules and conditions (time, Wi-Fi, Focus) | Planned |
 | 7 | Choose what the menu bar shows | Planned |
 | 8 | Lock card look | Planned |
-| 9 | Security: passcodes, attempt limits, attempt log | Planned |
+| 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password (moved from step 2) | Planned |
 | 10 | Export and import settings | Planned |
+
+---
+
+## Step 2: Lock options for each app
+
+Right-click a protected app → **Lock Options…** to give it its own relock
+timing, full-screen time and unlock method. Each one can stay on "Same as
+Settings", so later changes in Settings still reach it.
+
+### For users
+
+- **Lock Options sheet** ([AppLockOptionsView.swift](../Sources/AppLock/Views/AppLockOptionsView.swift)):
+  - **Relock when I leave it**: Right away, after 1, 5 or 15 minutes, after
+    1 hour, or only when the Mac sleeps or locks.
+  - **In full screen**: how long it stays unlocked on another desktop.
+  - **Unlock with**: Touch ID or PIN, or PIN only.
+  - **Use Settings for Everything** puts the app back on Settings.
+- **Settings**: "Relock when I leave an app" is now a menu with the same
+  timings, instead of an on/off switch. On is "Right away", off is "Only when
+  my Mac sleeps or locks", so 1.x settings keep their meaning.
+- **App list**: an app with its own options reads "Protected · Own lock
+  options" (list and cards layouts).
+- Turning protection off keeps the app's options for when it's protected again.
+
+### Scope changes from the plan
+
+- **Grace period folded into relock timing.** "Relock 5 minutes after I leave"
+  and "don't ask again within 5 minutes of unlocking" overlap almost entirely;
+  two controls for one idea would confuse. A delay never outlives sleep,
+  screen lock, Lock all or the lock shortcut.
+- **Unlocking with the Mac password moved to step 9.** It needs a new mode on
+  the lock card, which belongs with the passcode work.
+
+### How it works
+
+- **Model** ([LockRules.swift](../Sources/AppLock/Services/LockRules.swift)):
+  - New setting `relockDelay` (seconds, 0 = right away), used when
+    `relockWhenLeaving` is on.
+  - `RelockTiming` (`.immediately`, `.after(seconds)`, `.onSleepOrLock`) is
+    the one choice the user makes; it reads and writes both stored fields. An
+    app's rule always sets both together, so it never mixes its own choice
+    with the global delay.
+  - `UnlockMethod` (`.touchIDOrPIN`, `.pinOnly`) maps to `useTouchID`.
+  - `DurationText` writes durations ("5 minutes", "1 hour") for menus.
+- **Decision** ([PresencePolicy.swift](../Sources/AppLock/Services/PresencePolicy.swift)):
+  `actionAfterLeaving(settings, fullscreenGraceExpired:)` returns relock now,
+  relock after a delay, or stay unlocked. It replaces
+  `shouldRelockAfterLeaving`. The full-screen time is its own timer, so it
+  relocks at once with no extra delay.
+- **Relocking** ([AppMonitor.swift](../Sources/AppLock/Services/AppMonitor.swift)):
+  - Leaving the screen and ⌘H now go through one path, `appLeftScreen`.
+  - A delayed relock waits in `pendingRelocks` (one per app). If the app is
+    back on screen first, it's cancelled. When the delay ends, an app that's
+    on screen is kept and watched again; otherwise it relocks and hides.
+  - Sleep, screen lock, Lock all, the lock shortcut and quitting the app
+    cancel waiting relocks.
+  - Changing an app's relock timing drops its waiting relock and watches it
+    again, so the new timing applies.
+- **Watcher** ([PresenceWatcher.swift](../Sources/AppLock/Services/PresenceWatcher.swift)):
+  new `onOnScreen` callback, called on each check that sees a window.
+- **Lock card**: already reads each app's `useTouchID` (step 1).
+- **Shared layout**: `SettingsSection`, `SettingsRow` and `SettingsDivider`
+  moved from `SettingsView` into [Components.swift](../Sources/AppLock/Views/Components.swift),
+  so Settings and Lock Options look the same.
+- `AppState.lockOptionsApp`: the app whose sheet is open.
+
+### Saved settings
+
+- New optional field `relockDelay` in `global` and in each app's rule:
+  ```json
+  "overrides": { "com.tinyspeck.slackmacgap": { "relockWhenLeaving": true, "relockDelay": 300, "useTouchID": false } }
+  ```
+- Step 1 data has no `relockDelay` and reads as 0 (right away). A negative
+  value reads as 0.
+- `LockStore.relockWhenLeaving` is replaced by `relockTiming`.
+
+### Tests
+
+- 8 new in [LockRulesTests.swift](../Tests/PresencePolicyTests/LockRulesTests.swift):
+  relock timing and its stored fields, an app's timing ignoring the global
+  delay, unlock method, step 1 data, negative delays, menu choices keeping an
+  unlisted value in order, duration text.
+- [PresencePolicyTests.swift](../Tests/PresencePolicyTests/PresencePolicyTests.swift):
+  the relock test now uses `actionAfterLeaving`, plus a new delay test.
+- 85 tests pass; the app builds. Lock Options and Settings were rendered in
+  light and dark through the screenshot studio and look right.
+
+### Check in the app
+
+1. Settings → "Relock when I leave an app" shows "Right away" (or "Only when
+   my Mac sleeps or locks" if you had it off).
+2. Right-click a protected app → Lock Options… → "After 1 minute". Unlock
+   it, minimize it, open it again within the minute: no lock card. Minimize
+   again and wait over a minute: it asks again.
+3. Same app, "Unlock with: PIN only": the lock card shows no Touch ID. Other
+   apps still offer it.
+4. Set a delay, leave the app, then lock the screen: it asks again at once.
+5. "Use Settings for Everything": the "Own lock options" label goes away.
 
 ---
 

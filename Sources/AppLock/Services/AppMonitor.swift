@@ -14,6 +14,9 @@ final class AppMonitor {
     private let presence = PresenceWatcher()
     private let lockGuard = LockGuard()
     private var sessionUnlocked: Set<String> = []
+    /// Unlocked apps that left the screen and relock after their relock delay,
+    /// unless they come back on screen first. Keyed by bundle ID.
+    private var pendingRelocks: [String: DispatchWorkItem] = [:]
     /// The app the user was in before opening a locked one; Esc goes back there.
     private var previousApp: NSRunningApplication?
     /// Apps the user was in, most recent first; the lock shortcut goes back to
@@ -40,18 +43,12 @@ final class AppMonitor {
         }
         // Leaving the screen (minimize, ⌘H, closing every window) relocks the app.
         presence.onLeftScreen = { [weak self] app, reason in
-            guard let self, let id = app.bundleIdentifier else { return }
-            // The full-screen grace period is independent from the optional
-            // minimize/hide/close relock preference.
-            guard PresencePolicy.shouldRelockAfterLeaving(
-                relockWhenLeaving: self.store.settings(for: id).relockWhenLeaving,
-                fullscreenGraceExpired: reason == "full-screen grace expired"
-            ) else { return }
-            guard self.sessionUnlocked.remove(id) != nil else { return }
-            lockLog.notice("Relocked \(id, privacy: .public): left the screen (\(reason, privacy: .public))")
-            // A process with no windows can remain frontmost; hiding it makes
-            // reopening it observable (didUnhide) and the guard keeps it so.
-            self.lockGuard.enforce(app)
+            self?.appLeftScreen(app, reason: reason, fullscreenGraceExpired: reason == "full-screen grace expired")
+        }
+        // Back before its relock delay ran out: it stays unlocked.
+        presence.onOnScreen = { [weak self] app in
+            guard let id = app.bundleIdentifier, self?.cancelPendingRelock(id) == true else { return }
+            lockLog.notice("\(id, privacy: .public) came back before its relock delay; stays unlocked")
         }
 
         lockGuard.lockedIDs = { [weak self] in self?.store.lockedIDs ?? [] }
@@ -98,12 +95,7 @@ final class AppMonitor {
         }
         // ⌘H: relock straight away instead of waiting for the presence check.
         observe(ws, NSWorkspace.didHideApplicationNotification) { [weak self] app in
-            guard let self, let id = app.bundleIdentifier,
-                  self.store.settings(for: id).relockWhenLeaving,
-                  self.sessionUnlocked.contains(id) else { return }
-            self.sessionUnlocked.remove(id)
-            self.presence.stop(app)
-            lockLog.notice("Relocked \(id, privacy: .public): left the screen (hidden)")
+            self?.appLeftScreen(app, reason: "hidden", fullscreenGraceExpired: false)
         }
 
         // Re-lock everything when the Mac sleeps or the screen locks.
@@ -122,18 +114,81 @@ final class AppMonitor {
         }
     }
 
-    /// Watch unlocked apps again when their relock setting changes. Fullscreen
-    /// Space timeouts still apply when ordinary leave relocking is off. Other
-    /// changes are read when next needed, so running timers aren't restarted.
+    /// Watch unlocked apps again when their relock timing changes, dropping a
+    /// relock that was waiting: if the app is still off screen, the watch
+    /// reports it again and the new timing applies. Fullscreen Space timeouts
+    /// still apply when ordinary leave relocking is off. Other changes are read
+    /// when next needed, so running timers aren't restarted.
     private func rulesChanged(from old: LockRules, to new: LockRules) {
         for app in NSWorkspace.shared.runningApplications {
             guard let id = app.bundleIdentifier, sessionUnlocked.contains(id),
-                  old.settings(for: id).relockWhenLeaving != new.settings(for: id).relockWhenLeaving else { continue }
+                  old.settings(for: id).relockTiming != new.settings(for: id).relockTiming else { continue }
+            cancelPendingRelock(id)
             presence.watch(app)
         }
     }
 
+    // MARK: - Relocking after leaving
+
+    /// An unlocked app left the screen: relock it now, after its relock delay,
+    /// or not at all, as its relock timing says.
+    private func appLeftScreen(_ app: NSRunningApplication, reason: String, fullscreenGraceExpired: Bool) {
+        guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { return }
+        switch PresencePolicy.actionAfterLeaving(store.settings(for: id), fullscreenGraceExpired: fullscreenGraceExpired) {
+        case .stayUnlocked:
+            return
+        case .relockNow:
+            relockAfterLeaving(app, reason: reason)
+        case .relockAfter(let seconds):
+            // ⌘H is reported twice (here and by the watcher): the first sets the time.
+            guard pendingRelocks[id] == nil else { return }
+            lockLog.notice("\(id, privacy: .public) left the screen (\(reason, privacy: .public)); relocks in \(Int(seconds))s")
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.relockDelayEnded(app, reason: reason) }
+            }
+            pendingRelocks[id] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+    }
+
+    private func relockDelayEnded(_ app: NSRunningApplication, reason: String) {
+        guard let id = app.bundleIdentifier else { return }
+        pendingRelocks[id] = nil
+        guard !app.isTerminated, sessionUnlocked.contains(id) else { return }
+        // Back on screen in a way the watcher didn't see yet: keep it, and watch it again.
+        if PresenceWatcher.isOnScreen(app) {
+            presence.watch(app)
+            return
+        }
+        relockAfterLeaving(app, reason: "\(reason), relock delay over")
+    }
+
+    private func relockAfterLeaving(_ app: NSRunningApplication, reason: String) {
+        guard let id = app.bundleIdentifier, sessionUnlocked.remove(id) != nil else { return }
+        cancelPendingRelock(id)
+        presence.stop(app)
+        lockLog.notice("Relocked \(id, privacy: .public): left the screen (\(reason, privacy: .public))")
+        // A process with no windows can remain frontmost; hiding it makes
+        // reopening it observable (didUnhide) and the guard keeps it so.
+        // Already hidden (⌘H): nothing to do.
+        if !app.isHidden { lockGuard.enforce(app) }
+    }
+
+    /// True if one was waiting.
+    @discardableResult
+    private func cancelPendingRelock(_ id: String) -> Bool {
+        guard let work = pendingRelocks.removeValue(forKey: id) else { return false }
+        work.cancel()
+        return true
+    }
+
+    private func cancelAllPendingRelocks() {
+        for work in pendingRelocks.values { work.cancel() }
+        pendingRelocks.removeAll()
+    }
+
     private func sessionLocked() {
+        cancelAllPendingRelocks()
         sessionUnlocked.removeAll()
         presence.stopAll()
         notch.dismiss(result: .abandoned)
@@ -143,6 +198,7 @@ final class AppMonitor {
 
     /// "Lock all apps now": every locked app hides and asks again next time it's opened.
     func relockAll() {
+        cancelAllPendingRelocks()
         sessionUnlocked.removeAll()
         presence.stopAll()
         lockGuard.tick()
@@ -164,6 +220,7 @@ final class AppMonitor {
             return
         }
         sessionUnlocked.remove(id)
+        cancelPendingRelock(id)
         presence.stop(app)
         lockLog.notice("Relocked \(id, privacy: .public): lock shortcut")
         // Chosen before hiding: macOS would otherwise pick whichever app is next.
@@ -311,7 +368,10 @@ final class AppMonitor {
     }
 
     private func appTerminated(_ app: NSRunningApplication) {
-        if let id = app.bundleIdentifier { sessionUnlocked.remove(id) }
+        if let id = app.bundleIdentifier {
+            sessionUnlocked.remove(id)
+            cancelPendingRelock(id)
+        }
         presence.stop(app)
         if notch.currentApp?.processIdentifier == app.processIdentifier {
             notch.dismiss(result: .abandoned)

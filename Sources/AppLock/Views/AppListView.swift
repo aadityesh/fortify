@@ -86,6 +86,9 @@ struct AppListView: View {
         .sheet(isPresented: $state.showSettings) {
             SettingsView().environment(state)
         }
+        .sheet(item: $state.lockOptionsApp) { app in
+            AppLockOptionsView(app: app).environment(state)
+        }
         .onChange(of: state.searchFocusToken) { searchFocused = true }
         // Apps installed since the last scan show up when the list does.
         .task { state.catalog.reload() }
@@ -346,7 +349,7 @@ private struct AppRow: View {
                 Text(app.name)
                     .font(Typo.bodyMedium)
                     .lineLimit(1)
-                Text(isProtected ? "Protected" : "Not protected")
+                Text(protectionText(isProtected: isProtected, hasOwnOptions: state.store.hasOwnRule(app.id)))
                     .font(Typo.caption)
                     .foregroundStyle(isProtected ? Palette.positiveText : Palette.textSecondary)
                     .lineLimit(1)
@@ -403,7 +406,7 @@ private struct AppCard: View {
                     .font(Typo.bodyMedium)
                     .lineLimit(1)
                 Text(state.groupByCategory
-                     ? (isProtected ? "Protected" : "Not protected")
+                     ? protectionText(isProtected: isProtected, hasOwnOptions: state.store.hasOwnRule(app.id))
                      : "\(isProtected ? "Protected" : "Not protected") · \(state.category(of: app).title)")
                     .font(Typo.caption)
                     .foregroundStyle(isProtected ? Palette.positiveText : Palette.textSecondary)
@@ -474,6 +477,12 @@ private struct AppTile: View {
     }
 }
 
+/// "Protected", and whether the app has lock options of its own.
+private func protectionText(isProtected: Bool, hasOwnOptions: Bool) -> String {
+    guard isProtected else { return "Not protected" }
+    return hasOwnOptions ? "Protected · Own lock options" : "Protected"
+}
+
 /// Right-click menu shared by rows, cards and tiles.
 private struct AppActions: ViewModifier {
     @Environment(AppState.self) private var state
@@ -484,6 +493,9 @@ private struct AppActions: ViewModifier {
             let isProtected = state.store.isLocked(app.id)
             Button(isProtected ? "Stop Protecting \(app.name)" : "Protect \(app.name)") {
                 state.setLocked(app.id, !isProtected)
+            }
+            if isProtected {
+                Button("Lock Options…") { state.lockOptionsApp = app }
             }
             Divider()
             Picker("Move to Category", selection: Binding(

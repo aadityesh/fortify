@@ -8,6 +8,8 @@ import ApplicationServices
 @MainActor
 final class PresenceWatcher {
     var onLeftScreen: (NSRunningApplication, String) -> Void = { _, _ in }
+    /// A watched app has a window on screen (called on every check that sees one).
+    var onOnScreen: (NSRunningApplication) -> Void = { _ in }
 
     private struct Watched {
         let app: NSRunningApplication
@@ -178,6 +180,7 @@ final class PresenceWatcher {
             entry.parkedOnOtherSpace = false
             entry.parkedSince = nil
             watched[pid] = entry
+            onOnScreen(entry.app)
             return
         }
         // Not drawn its first window yet: still starting, not closed.

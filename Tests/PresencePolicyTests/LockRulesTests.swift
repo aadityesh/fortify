@@ -116,4 +116,88 @@ final class LockRulesTests: XCTestCase {
         XCTAssertTrue(partial.global.relockWhenLeaving)
         XCTAssertTrue(partial.global.useTouchID)
     }
+    // MARK: Relock timing (step 2)
+
+    func testRelockTimingMapsToStoredFields() {
+        var settings = LockSettings.standard
+        XCTAssertEqual(settings.relockTiming, .immediately)
+        settings.relockTiming = .after(300)
+        XCTAssertTrue(settings.relockWhenLeaving)
+        XCTAssertEqual(settings.relockDelay, 300)
+        settings.relockTiming = .onSleepOrLock
+        XCTAssertFalse(settings.relockWhenLeaving)
+        XCTAssertEqual(settings.relockDelay, 0)
+        XCTAssertEqual(RelockTiming(relockWhenLeaving: true, delay: 0), .immediately)
+        XCTAssertEqual(RelockTiming(relockWhenLeaving: false, delay: 60), .onSleepOrLock)
+    }
+
+    func testAppRelockTimingSetsAndClearsBothFields() {
+        var rule = LockRule()
+        XCTAssertNil(rule.relockTiming)
+        rule.relockTiming = .after(60)
+        XCTAssertEqual(rule.relockWhenLeaving, true)
+        XCTAssertEqual(rule.relockDelay, 60)
+        rule.relockTiming = nil
+        XCTAssertTrue(rule.isEmpty)
+    }
+
+    func testAppRelockTimingIgnoresGlobalDelay() {
+        // An app set to "Right away" must not pick up a global delay.
+        var rules = LockRules()
+        rules.global.relockTiming = .after(900)
+        var rule = LockRule()
+        rule.relockTiming = .immediately
+        rules.setRule(rule, for: slack)
+        XCTAssertEqual(rules.settings(for: slack).relockTiming, .immediately)
+        XCTAssertEqual(rules.settings(for: mail).relockTiming, .after(900))
+    }
+
+    func testUnlockMethodMapsToTouchID() {
+        var rule = LockRule()
+        XCTAssertNil(rule.unlockMethod)
+        rule.unlockMethod = .pinOnly
+        XCTAssertEqual(rule.useTouchID, false)
+        var rules = LockRules()
+        rules.setRule(rule, for: slack)
+        XCTAssertEqual(rules.settings(for: slack).unlockMethod, .pinOnly)
+        XCTAssertEqual(rules.settings(for: mail).unlockMethod, .touchIDOrPIN)
+        rule.unlockMethod = nil
+        XCTAssertTrue(rule.isEmpty)
+    }
+
+    func testStep1DataHasNoRelockDelay() throws {
+        let json = #"{"version":1,"global":{"relockWhenLeaving":true,"fullScreenUnlockDuration":300,"useTouchID":true},"overrides":{}}"#
+        let rules = try XCTUnwrap(LockRules.decoded(from: Data(json.utf8)))
+        XCTAssertEqual(rules.global.relockTiming, .immediately)
+    }
+
+    func testNegativeRelockDelayIsTreatedAsNone() throws {
+        let json = #"{"global":{"relockDelay":-5},"overrides":{"com.apple.mail":{"relockWhenLeaving":true,"relockDelay":-1}}}"#
+        let rules = try XCTUnwrap(LockRules.decoded(from: Data(json.utf8)))
+        XCTAssertEqual(rules.global.relockDelay, 0)
+        XCTAssertEqual(rules.settings(for: mail).relockTiming, .immediately)
+    }
+
+    func testRelockChoicesKeepAnUnlistedDelayInOrder() {
+        XCTAssertEqual(RelockTiming.choices(including: .after(300)), RelockTiming.choices)
+        XCTAssertEqual(RelockTiming.choices(including: .onSleepOrLock), RelockTiming.choices)
+        let withTwoMinutes = RelockTiming.choices(including: .after(120))
+        XCTAssertEqual(withTwoMinutes.count, RelockTiming.choices.count + 1)
+        XCTAssertEqual(withTwoMinutes.firstIndex(of: .after(120)), withTwoMinutes.firstIndex(of: .after(300))! - 1)
+        let withTwoHours = RelockTiming.choices(including: .after(7200))
+        XCTAssertEqual(withTwoHours.last, .onSleepOrLock)
+        XCTAssertEqual(withTwoHours.dropLast().last, .after(7200))
+    }
+
+    func testDurationText() {
+        XCTAssertEqual(DurationText.text(30), "30 seconds")
+        XCTAssertEqual(DurationText.text(60), "1 minute")
+        XCTAssertEqual(DurationText.text(900), "15 minutes")
+        XCTAssertEqual(DurationText.text(3600), "1 hour")
+        XCTAssertEqual(DurationText.text(7200), "2 hours")
+        XCTAssertEqual(DurationText.text(5400), "90 minutes")
+        XCTAssertEqual(RelockTiming.after(300).title, "After 5 minutes")
+        XCTAssertEqual(DurationText.choices([60, 300], including: 120), [60, 120, 300])
+        XCTAssertEqual(DurationText.choices([60, 300], including: 300), [60, 300])
+    }
 }

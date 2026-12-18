@@ -109,15 +109,15 @@ struct SettingsView: View {
     private var lockingSection: some View {
         @Bindable var store = state.store
         return section("Locking") {
-            row(
-                title: "Relock when I leave an app",
-                subtitle: store.relockWhenLeaving
-                    ? "Minimizing, hiding or closing an unlocked app locks it again."
-                    : "Unlocked apps stay unlocked until your Mac sleeps or locks, or the app quits."
-            ) {
-                Toggle("Relock when I leave an app", isOn: $store.relockWhenLeaving)
-                    .labelsHidden()
-                    .toggleStyle(GreenToggleStyle())
+            row(title: "Relock when I leave an app", subtitle: RelockTimingText.subtitle(store.relockTiming)) {
+                Picker("Relock when I leave an app", selection: $store.relockTiming) {
+                    ForEach(RelockTiming.choices(including: store.relockTiming), id: \.self) {
+                        Text($0.title).tag($0)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
             }
             divider
             row(
@@ -125,11 +125,9 @@ struct SettingsView: View {
                 subtitle: "How long one stays unlocked after you switch to another desktop."
             ) {
                 Picker("Full-screen apps stay unlocked for", selection: $store.fullScreenUnlockDuration) {
-                    Text("1 minute").tag(TimeInterval(60))
-                    Text("5 minutes").tag(TimeInterval(300))
-                    Text("10 minutes").tag(TimeInterval(600))
-                    Text("15 minutes").tag(TimeInterval(900))
-                    Text("30 minutes").tag(TimeInterval(1800))
+                    ForEach(DurationText.choices(LockSettings.fullScreenDurations, including: store.fullScreenUnlockDuration), id: \.self) {
+                        Text(DurationText.text($0)).tag($0)
+                    }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
@@ -237,39 +235,17 @@ struct SettingsView: View {
     // MARK: - Layout
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Palette.textSecondary)
-                .padding(.leading, 4)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0, content: content)
-                .card()
-        }
+        SettingsSection(title, content: content)
     }
 
-    private var divider: some View {
-        Rectangle().fill(Palette.border).frame(height: 1).padding(.leading, 18)
-    }
+    private var divider: some View { SettingsDivider() }
 
     private func row<Accessory: View>(
         title: String,
         subtitle: String,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Typo.bodyMedium)
-                Text(subtitle)
-                    .font(Typo.caption)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            accessory()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        SettingsRow(title: title, subtitle: subtitle, accessory: accessory)
     }
 }
 

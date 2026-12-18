@@ -2,8 +2,23 @@ import Foundation
 
 /// Small, deterministic rules for keeping unlock sessions safe across Spaces.
 enum PresencePolicy {
-    static func shouldRelockAfterLeaving(relockWhenLeaving: Bool, fullscreenGraceExpired: Bool) -> Bool {
-        relockWhenLeaving || fullscreenGraceExpired
+    enum LeftScreenAction: Equatable {
+        case relockNow
+        /// Relock then, unless the user comes back to the app first.
+        case relockAfter(TimeInterval)
+        case stayUnlocked
+    }
+
+    /// An unlocked app left the screen (minimized, hidden, every window closed),
+    /// or its full-screen time on another desktop ran out. That time is its own
+    /// timer, so it relocks at once whatever the relock timing.
+    static func actionAfterLeaving(_ settings: LockSettings, fullscreenGraceExpired: Bool) -> LeftScreenAction {
+        if fullscreenGraceExpired { return .relockNow }
+        switch settings.relockTiming {
+        case .immediately: return .relockNow
+        case .after(let seconds): return .relockAfter(seconds)
+        case .onSleepOrLock: return .stayUnlocked
+        }
     }
 
     /// How long a just-unlocked app may take to show its first window.

@@ -3,15 +3,20 @@ import XCTest
 
 final class PresencePolicyTests: XCTestCase {
     func testFullscreenTimeoutRelocksWhenLeaveRelockingIsDisabled() {
-        XCTAssertTrue(PresencePolicy.shouldRelockAfterLeaving(
-            relockWhenLeaving: false, fullscreenGraceExpired: true
-        ))
-        XCTAssertFalse(PresencePolicy.shouldRelockAfterLeaving(
-            relockWhenLeaving: false, fullscreenGraceExpired: false
-        ))
-        XCTAssertTrue(PresencePolicy.shouldRelockAfterLeaving(
-            relockWhenLeaving: true, fullscreenGraceExpired: false
-        ))
+        var settings = LockSettings.standard
+        settings.relockTiming = .onSleepOrLock
+        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: true), .relockNow)
+        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .stayUnlocked)
+        settings.relockTiming = .immediately
+        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .relockNow)
+    }
+
+    func testRelockDelayWaitsAfterLeaving() {
+        var settings = LockSettings.standard
+        settings.relockTiming = .after(300)
+        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .relockAfter(300))
+        // The full-screen time is its own timer: no extra wait on top of it.
+        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: true), .relockNow)
     }
 
     func testJustUnlockedAppIsNotRelockedBeforeItsFirstWindowAppears() {
