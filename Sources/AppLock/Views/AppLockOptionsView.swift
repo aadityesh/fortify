@@ -2,18 +2,28 @@ import SwiftUI
 
 /// Right-click a protected app → Lock Options: its own relock timing,
 /// full-screen time and unlock method. "Same as Settings" follows Settings,
-/// so changing Settings later still reaches it.
+/// so changing Settings later still reaches it. Changes apply on Save.
 struct AppLockOptionsView: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     let app: InstalledApp
+    /// The app's options when the sheet opened.
+    private let saved: LockRule
+    /// The options as edited; saved only by Save.
+    @State private var rule: LockRule
 
     /// Read on open, not per redraw (it asks coreauthd).
     @State private var touchID = Biometrics.status
 
-    private var rule: LockRule { state.store.rule(for: app.id) }
+    init(app: InstalledApp, saved: LockRule) {
+        self.app = app
+        self.saved = saved
+        _rule = State(initialValue: saved)
+    }
+
+    private var hasChanges: Bool { rule != saved }
     private var global: LockSettings { state.store.settings(for: nil) }
-    private var effective: LockSettings { state.store.settings(for: app.id) }
+    private var effective: LockSettings { global.applying(rule) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -49,10 +59,23 @@ struct AppLockOptionsView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button("Done") { dismiss() }
+            Button("Cancel") { dismiss() }
                 .buttonStyle(OutlineButtonStyle())
                 .font(Typo.bodyMedium)
                 .keyboardShortcut(.cancelAction)
+            Button("Save") {
+                state.store.setRule(rule, for: app.id)
+                dismiss()
+            }
+            .buttonStyle(PillButtonStyle(
+                fill: hasChanges ? Palette.accent : Palette.toggleOff,
+                foreground: hasChanges ? Palette.onAccent : Palette.textSecondary
+            ))
+            .font(Typo.bodyMedium)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!hasChanges)
+            .help(hasChanges ? "Save these lock options" : "No changes to save")
+            .animation(.easeOut(duration: 0.15), value: hasChanges)
         }
     }
 
@@ -118,7 +141,7 @@ struct AppLockOptionsView: View {
                 .font(Typo.caption)
                 .foregroundStyle(Palette.textSecondary)
             Spacer()
-            Button("Use Settings for Everything") { state.store.setRule(.none, for: app.id) }
+            Button("Use Settings for Everything") { rule = .none }
                 .buttonStyle(OutlineButtonStyle())
                 .font(Typo.bodyMedium)
                 .disabled(rule.isEmpty)
@@ -145,18 +168,9 @@ struct AppLockOptionsView: View {
         }
     }
 
-    /// One field of this app's rule. nil puts that field back on Settings.
+    /// One field of the edited rule. nil puts that field back on Settings.
     private func ruleBinding<Value>(_ field: WritableKeyPath<LockRule, Value>) -> Binding<Value> {
-        let store = state.store
-        let id = app.id
-        return Binding(
-            get: { store.rule(for: id)[keyPath: field] },
-            set: { value in
-                var rule = store.rule(for: id)
-                rule[keyPath: field] = value
-                store.setRule(rule, for: id)
-            }
-        )
+        $rule[dynamicMember: field]
     }
 }
 
@@ -186,6 +200,6 @@ enum RelockTimingText {
         id: "com.apple.mail",
         name: "Mail",
         url: URL(fileURLWithPath: "/System/Applications/Mail.app")
-    ))
+    ), saved: LockRule(useTouchID: false))
     .environment(AppState.preview(.unlocked))
 }

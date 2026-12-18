@@ -174,4 +174,30 @@ final class PresencePolicyTests: XCTestCase {
             withinSpaceTransitionGrace: false
         ))
     }
+    // MARK: Windows parked on another Space
+
+    private typealias W = PresencePolicy.ServerWindow
+    private let strip = W(id: 1, width: 1920, height: 30)
+    private let leftover = W(id: 2, width: 500, height: 500)
+    private let main = W(id: 3, width: 1200, height: 800)
+
+    func testStripsAreNotWindowsTheUserSees() {
+        XCTAssertFalse(PresencePolicy.isMainWindow(strip))
+        XCTAssertTrue(PresencePolicy.isMainWindow(main))
+        XCTAssertEqual(PresencePolicy.shownWindowIDs([strip, main]), [3])
+    }
+
+    func testClosedWindowLeavesNothingParked() {
+        // WhatsApp after ⌘Q: its window is gone, two leftovers stay in WindowServer.
+        XCTAssertTrue(PresencePolicy.windowsThatMayBeParked(shown: [3], inWindowServer: [strip, leftover]).isEmpty)
+    }
+
+    func testShownWindowOnAnotherSpaceIsParked() {
+        XCTAssertEqual(PresencePolicy.windowsThatMayBeParked(shown: [3], inWindowServer: [strip, leftover, main]), [main])
+    }
+
+    func testBeforeAnyWindowWasSeenOnlyFullSizeWindowsCount() {
+        XCTAssertEqual(PresencePolicy.windowsThatMayBeParked(shown: [], inWindowServer: [strip, main]), [main])
+        XCTAssertTrue(PresencePolicy.windowsThatMayBeParked(shown: [], inWindowServer: [strip]).isEmpty)
+    }
 }

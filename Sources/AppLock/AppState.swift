@@ -74,7 +74,7 @@ final class AppState {
         let name = UserDefaults.standard.string(forKey: "userName") ?? ""
         userName = name
         phase = store.hasPIN ? .locked : Self.onboardingStart(name: name)
-        appListLayout = AppListLayout(rawValue: UserDefaults.standard.string(forKey: "appListLayout") ?? "") ?? .list
+        appListLayout = AppListLayout(rawValue: UserDefaults.standard.string(forKey: "appListLayout") ?? "") ?? .grid
         groupByCategory = UserDefaults.standard.object(forKey: "groupByCategory") as? Bool ?? true
         categoryOverrides = UserDefaults.standard.dictionary(forKey: "appCategories") as? [String: String] ?? [:]
         showMenuBarIcon = UserDefaults.standard.object(forKey: "showMenuBarIcon") as? Bool ?? true

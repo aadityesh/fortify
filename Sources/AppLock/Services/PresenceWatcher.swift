@@ -1,5 +1,9 @@
 import AppKit
 import ApplicationServices
+import OSLog
+
+/// What the watcher decides about each app, logged when it changes.
+private let presenceLog = Logger(subsystem: "com.aadi.applock", category: "presence")
 
 /// Watches unlocked apps and reports when one leaves the screen: minimized,
 /// hidden, or all its windows closed. Switching between visible apps doesn't count.
@@ -25,6 +29,19 @@ final class PresenceWatcher {
         /// full-screen window). It's still open there, so it doesn't relock.
         var parkedOnOtherSpace = false
         var parkedSince: Date?
+        /// Windows seen on screen while watched. Only these can be parked on
+        /// another Space; any other window the app keeps is not one the user sees.
+        var shownWindowIDs: Set<UInt32> = []
+        /// The last decision logged, so a 1s poll doesn't repeat it.
+        var lastDecision = ""
+    }
+
+    /// Logs a check's outcome when it differs from the previous one.
+    private func note(_ entry: inout Watched, _ decision: String) {
+        guard decision != entry.lastDecision else { return }
+        entry.lastDecision = decision
+        let id = entry.app.bundleIdentifier ?? "?"
+        presenceLog.notice("\(id, privacy: .public): \(decision, privacy: .public)")
     }
 
     private var watched: [pid_t: Watched] = [:]
@@ -32,7 +49,7 @@ final class PresenceWatcher {
     /// Apps seen on screen while their watch was starting. Without this, a
     /// window closed in those first moments looks like one not yet drawn, and
     /// the app stayed unlocked until `firstWindowGrace` ran out.
-    private var seenWhileStarting: Set<pid_t> = []
+    private var seenWhileStarting: [pid_t: Set<UInt32>] = [:]
     private var pollTimer: Timer?
     private var lastSpaceChange = Date.distantPast
     private var spaceObserver: NSObjectProtocol?
@@ -54,8 +71,9 @@ final class PresenceWatcher {
     private func spaceChanged() {
         lastSpaceChange = Date()
         for (pid, var entry) in watched where Date().timeIntervalSince(entry.lastSeen) < 2.5 {
-            let isParked = Self.hasFullscreenWindow(pid: pid) || Self.hasWindowInWindowServer(pid: pid)
+            let isParked = !Self.windowsThatMayBeParked(pid: pid, shown: entry.shownWindowIDs).isEmpty
             if isParked && !entry.parkedOnOtherSpace { entry.parkedSince = Date() }
+            presenceLog.notice("\(entry.app.bundleIdentifier ?? "?", privacy: .public): Space changed; parked: \(isParked)")
             entry.parkedOnOtherSpace = isParked
             entry.emptyChecks = 0
             watched[pid] = entry
@@ -66,6 +84,7 @@ final class PresenceWatcher {
     /// app is still being shown again and would look absent.
     func watch(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
+        presenceLog.notice("\(app.bundleIdentifier ?? "?", privacy: .public): watch requested")
         stop(app)
         let start = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.begin(app) }
@@ -74,8 +93,9 @@ final class PresenceWatcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: start)
         for delay in [0.3, 0.6, 0.9, 1.2] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.pendingStarts[pid] != nil, Self.isOnScreen(app) else { return }
-                self.seenWhileStarting.insert(pid)
+                guard let self, self.pendingStarts[pid] != nil, !app.isHidden,
+                      let windows = Self.onScreenWindowsByPID()[pid] else { return }
+                self.seenWhileStarting[pid, default: []].formUnion(PresencePolicy.shownWindowIDs(windows))
             }
         }
     }
@@ -83,9 +103,12 @@ final class PresenceWatcher {
     func stop(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
         pendingStarts.removeValue(forKey: pid)?.cancel()
-        seenWhileStarting.remove(pid)
-        if let entry = watched.removeValue(forKey: pid), let observer = entry.observer {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        seenWhileStarting[pid] = nil
+        if let entry = watched.removeValue(forKey: pid) {
+            presenceLog.notice("\(app.bundleIdentifier ?? "?", privacy: .public): stopped watching")
+            if let observer = entry.observer {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+            }
         }
         updatePolling()
     }
@@ -105,15 +128,19 @@ final class PresenceWatcher {
         guard !app.isTerminated else { return }
         var entry = Watched(app: app, observer: makeObserver(pid: pid), lastSeen: Date())
         entry.isWebApp = Self.isWebApp(app)
-        entry.hasBeenOnScreen = seenWhileStarting.remove(pid) != nil
+        if let seen = seenWhileStarting.removeValue(forKey: pid) {
+            entry.hasBeenOnScreen = true
+            entry.shownWindowIDs = seen
+        }
         // The watcher starts shortly after unlock so the app can restore its
         // windows. If the user switched Spaces during that startup grace, recover
         // the parked fullscreen state instead of missing the whole timer.
         if !Self.isOnScreen(app), Date().timeIntervalSince(lastSpaceChange) < 2.5,
-           Self.hasFullscreenWindow(pid: pid) || Self.hasWindowInWindowServer(pid: pid) {
+           !Self.windowsThatMayBeParked(pid: pid, shown: entry.shownWindowIDs).isEmpty {
             entry.parkedOnOtherSpace = true
             entry.parkedSince = lastSpaceChange
         }
+        presenceLog.notice("\(app.bundleIdentifier ?? "?", privacy: .public): watching (seen while starting: \(entry.hasBeenOnScreen), parked: \(entry.parkedOnOtherSpace), AX observer: \(entry.observer != nil))")
         watched[pid] = entry
         updatePolling()
         check(pid, reason: "initial check")
@@ -146,7 +173,7 @@ final class PresenceWatcher {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // One window-list read for every watched app, not one each.
-                    let onScreen = Self.pidsWithOnScreenWindow()
+                    let onScreen = Self.onScreenWindowsByPID()
                     for pid in Array(self.watched.keys) { self.check(pid, reason: "poll", onScreen: onScreen) }
                 }
             }
@@ -165,20 +192,22 @@ final class PresenceWatcher {
 
     /// Relocks after two empty checks in a row, so a window that is briefly
     /// closed and reopened (or mid-animation) doesn't trigger it.
-    /// `onScreen`: pids with an on-screen window, when the caller already read the list.
-    private func check(_ pid: pid_t, reason: String, onScreen: Set<pid_t>? = nil) {
+    /// `onScreen`: on-screen windows by pid, when the caller already read the list.
+    private func check(_ pid: pid_t, reason: String, onScreen: [pid_t: [PresencePolicy.ServerWindow]]? = nil) {
         guard var entry = watched[pid] else { return }
         if entry.app.isTerminated {
             stop(entry.app)
             return
         }
-        let isOnScreen = onScreen.map { !entry.app.isHidden && $0.contains(pid) } ?? Self.isOnScreen(entry.app)
-        if isOnScreen {
+        let windowsOnScreen = entry.app.isHidden ? nil : (onScreen ?? Self.onScreenWindowsByPID())[pid]
+        if let windowsOnScreen {
+            entry.shownWindowIDs.formUnion(PresencePolicy.shownWindowIDs(windowsOnScreen))
             entry.emptyChecks = 0
             entry.lastSeen = Date()
             entry.hasBeenOnScreen = true
             entry.parkedOnOtherSpace = false
             entry.parkedSince = nil
+            note(&entry, "on screen")
             watched[pid] = entry
             onOnScreen(entry.app)
             return
@@ -189,6 +218,8 @@ final class PresenceWatcher {
             secondsSinceWatchStarted: Date().timeIntervalSince(entry.startedAt),
             isWebApp: entry.isWebApp
         ) {
+            note(&entry, "waiting for its first window (web app: \(entry.isWebApp))")
+            watched[pid] = entry
             return
         }
         // Still open on another Space, or the Space animation is still running.
@@ -198,7 +229,7 @@ final class PresenceWatcher {
         // an empty AX window list means there's nothing left to park.
         let windows = Self.axWindows(of: pid)
         let hasUnminimizedWindow = windows.contains { !Self.isMinimized($0) }
-        let hasWindowServerWindow = Self.hasWindowInWindowServer(pid: pid)
+        let hasWindowServerWindow = !Self.windowsThatMayBeParked(pid: pid, shown: entry.shownWindowIDs).isEmpty
         let parkedUnlockExpired = entry.parkedOnOtherSpace && entry.parkedSince.map {
             Date().timeIntervalSince($0) >= fullScreenUnlockDuration(entry.app)
         } ?? false
@@ -212,6 +243,7 @@ final class PresenceWatcher {
         )
         if keepParked {
             entry.emptyChecks = 0
+            note(&entry, "off screen, kept as parked on another Space (AX windows: \(windows.count), window server window: \(hasWindowServerWindow), parked: \(entry.parkedOnOtherSpace))")
             watched[pid] = entry
             return
         }
@@ -223,6 +255,7 @@ final class PresenceWatcher {
             watched[pid] = entry
         }
         entry.emptyChecks += 1
+        note(&entry, "off screen, check \(entry.emptyChecks) of 2 (AX windows: \(windows.count), window server window: \(hasWindowServerWindow))")
         watched[pid] = entry
         guard entry.emptyChecks >= 2 else {
             // Confirm soon rather than waiting for the next poll.
@@ -267,29 +300,36 @@ final class PresenceWatcher {
     }
 
     nonisolated private static func hasOnScreenWindow(pid: pid_t) -> Bool {
-        pidsWithOnScreenWindow().contains(pid)
+        onScreenWindowsByPID()[pid] != nil
     }
 
-    /// Every process with a normal window on the currently visible Spaces.
-    nonisolated private static func pidsWithOnScreenWindow() -> Set<pid_t> {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return [] }
-        var pids = Set<pid_t>()
-        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
-            if let pid = info[kCGWindowOwnerPID as String] as? pid_t { pids.insert(pid) }
+    /// Every process with a normal window on the currently visible Spaces, and those windows.
+    nonisolated private static func onScreenWindowsByPID() -> [pid_t: [PresencePolicy.ServerWindow]] {
+        var result: [pid_t: [PresencePolicy.ServerWindow]] = [:]
+        for (pid, window) in layerZeroWindows([.optionOnScreenOnly, .excludeDesktopElements]) {
+            result[pid, default: []].append(window)
         }
-        return pids
+        return result
     }
 
     /// Unlike the on-screen list, optionAll can still report a normal window
     /// on a different Space. Use it to distinguish a parked window from an app
-    /// whose windows were closed while it was parked.
-    nonisolated private static func hasWindowInWindowServer(pid: pid_t) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return false }
-        return list.contains {
-            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid
-                && ($0[kCGWindowLayer as String] as? Int) == 0
+    /// whose windows were closed while it was parked: only windows the app
+    /// showed count (see `PresencePolicy.windowsThatMayBeParked`).
+    nonisolated private static func windowsThatMayBeParked(pid: pid_t, shown: Set<UInt32>) -> [PresencePolicy.ServerWindow] {
+        let all = layerZeroWindows([.optionAll, .excludeDesktopElements]).filter { $0.pid == pid }.map(\.window)
+        return PresencePolicy.windowsThatMayBeParked(shown: shown, inWindowServer: all)
+    }
+
+    nonisolated private static func layerZeroWindows(_ options: CGWindowListOption) -> [(pid: pid_t, window: PresencePolicy.ServerWindow)] {
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let id = info[kCGWindowNumber as String] as? UInt32,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { return nil }
+            return (pid, PresencePolicy.ServerWindow(id: id, width: bounds.width, height: bounds.height))
         }
     }
 

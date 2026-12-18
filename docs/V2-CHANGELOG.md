@@ -9,8 +9,8 @@ every change; `CHANGELOG.md` gets the short user-facing summary at release.
 | Step | What | Status |
 |---|---|---|
 | 1 | Shared rules model (groundwork) | Done |
-| 2 | Lock options for each app: relock timing, unlock method (grace period folded into relock timing) | Done, waiting for your check in the app |
-| 3 | Idle relock and "Pause locking" | Planned |
+| 2 | Lock options for each app: relock timing, unlock method (grace period folded into relock timing) | Done |
+| 3 | Idle relock and "Pause locking" | In progress |
 | 4 | More shortcuts: Lock all, Unlock all, Pause | Planned |
 | 5 | Lock profiles | Planned |
 | 6 | Schedules and conditions (time, Wi-Fi, Focus) | Planned |
@@ -18,6 +18,57 @@ every change; `CHANGELOG.md` gets the short user-facing summary at release.
 | 8 | Lock card look | Planned |
 | 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password (moved from step 2) | Planned |
 | 10 | Export and import settings | Planned |
+
+---
+
+## Step 2 fixes from in-app testing
+
+### For users
+
+- **Right-click menu updates at once.** After protecting an app, its menu
+  sometimes had no "Lock Options…" until the window was resized. The menu
+  now reads the app's state where the row is drawn, so it's rebuilt when the
+  app is protected or unprotected (macOS keeps a context menu built once).
+- **Lock Options has Cancel and Save.** Changes apply only on Save. Save is
+  grey until something changes, then turns green; Return saves, Esc cancels.
+  "Use Settings for Everything" is also applied on Save.
+- **Grid is the default layout**, with categories on. The layout switcher
+  now reads grid, cards, list. Saved choices are kept.
+- **Grid selection mark.** The lock badge under the icon is gone. Hovering a
+  tile shows an empty ring with a faint tick in its top-right corner; a
+  protected app shows a filled circle with a tick.
+
+### Apps that keep windows after closing them (every app, not one)
+
+- **Problem:** an unlocked app that left the screen right as the desktop
+  (Space) changed counted as "open on another desktop" if WindowServer still
+  listed any of its windows. Many apps keep windows after they're closed:
+  Catalyst apps (WhatsApp), Electron apps, apps that keep running after ⌘Q.
+  They then stayed unlocked for the full-screen time (5 minutes) instead of
+  relocking. Seen with WhatsApp at 20:28 and 20:31 during testing.
+- **Fix** ([PresencePolicy.swift](../Sources/AppLock/Services/PresencePolicy.swift),
+  [PresenceWatcher.swift](../Sources/AppLock/Services/PresenceWatcher.swift)):
+  - The watcher remembers the windows (by WindowServer ID) each app had on
+    screen while unlocked, from the first moments after unlocking on.
+  - Only one of those can count as "on another desktop". A window that was
+    closed is gone from WindowServer, so the app relocks.
+  - Strips and leftovers smaller than 200 × 200 never count (toolbar strips
+    at a screen edge, a closed window's leftovers).
+  - Before any window was seen, only full-size windows count.
+- **Still a limit:** an app that hides a closed window but keeps the same
+  window is indistinguishable from one on another desktop without private
+  APIs; it relocks when the full-screen time runs out, as before.
+- **Logging:** the watcher logs each decision when it changes (category
+  `presence`): watching, on screen, waiting for a first window, kept as on
+  another desktop, off screen, stopped. AppMonitor also logs "stays unlocked"
+  and "Relocked: quit".
+
+### Tests
+
+- 4 new in [PresencePolicyTests.swift](../Tests/PresencePolicyTests/PresencePolicyTests.swift):
+  strips aren't windows, a closed window leaves nothing on another desktop, a
+  shown window on another desktop does, and the rule before any was seen.
+- 89 tests pass; the app builds. Grid and Lock Options rendered and checked.
 
 ---
 

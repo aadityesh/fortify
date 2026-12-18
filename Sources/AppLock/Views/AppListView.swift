@@ -2,7 +2,8 @@ import SwiftUI
 
 /// How the app list shows apps; chosen in the list's header and remembered.
 enum AppListLayout: String, CaseIterable {
-    case list, cards, grid
+    /// In the order the layout switcher shows them; grid is the default.
+    case grid, cards, list
 
     var title: String {
         switch self {
@@ -87,7 +88,7 @@ struct AppListView: View {
             SettingsView().environment(state)
         }
         .sheet(item: $state.lockOptionsApp) { app in
-            AppLockOptionsView(app: app).environment(state)
+            AppLockOptionsView(app: app, saved: state.store.rule(for: app.id)).environment(state)
         }
         .onChange(of: state.searchFocusToken) { searchFocused = true }
         // Apps installed since the last scan show up when the list does.
@@ -425,7 +426,8 @@ private struct AppCard: View {
     }
 }
 
-/// Grid layout: just the icon and name; a click protects or unprotects.
+/// Grid layout: just the icon and name; a click protects or unprotects. A
+/// check in the top-right corner shows on hover and fills in once protected.
 private struct AppTile: View {
     @Environment(AppState.self) private var state
     let app: InstalledApp
@@ -440,18 +442,6 @@ private struct AppTile: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 52, height: 52)
-                .overlay(alignment: .bottomTrailing) {
-                    if isProtected {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Palette.onAccent)
-                            .frame(width: 20, height: 20)
-                            .background(Palette.accent, in: Circle())
-                            .overlay(Circle().strokeBorder(Palette.background, lineWidth: 2))
-                            .offset(x: 4, y: 4)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
             Text(app.name)
                 .font(Typo.caption)
                 .multilineTextAlignment(.center)
@@ -463,6 +453,13 @@ private struct AppTile: View {
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
         .background(isProtected ? Palette.positiveFill : (hovering ? Palette.surface : .clear), in: shape)
+        .overlay(alignment: .topTrailing) {
+            if isProtected || hovering {
+                SelectionCheck(isOn: isProtected)
+                    .padding(7)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
         .contentShape(shape)
         .onTapGesture { state.setLocked(app.id, !isProtected) }
         .onHover { hovering = $0 }
@@ -474,6 +471,27 @@ private struct AppTile: View {
         .accessibilityAction { state.setLocked(app.id, !isProtected) }
         .modifier(AppActions(app: app))
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isProtected)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// The grid's selection mark: an empty ring with a faint tick on hover, a
+/// filled circle with a tick once the app is protected.
+private struct SelectionCheck: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isOn ? Palette.accent : Palette.surface)
+            Circle()
+                .strokeBorder(isOn ? Palette.accent : Palette.textSecondary.opacity(0.6), lineWidth: 1.5)
+            Image(systemName: "checkmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(isOn ? Palette.onAccent : Palette.textSecondary.opacity(0.6))
+        }
+        .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
     }
 }
 
@@ -489,8 +507,13 @@ private struct AppActions: ViewModifier {
     let app: InstalledApp
 
     func body(content: Content) -> some View {
-        content.contextMenu {
-            let isProtected = state.store.isLocked(app.id)
+        // Read here, not inside the menu: macOS keeps a context menu built
+        // once, so reading inside it left the menu stale (no "Lock Options…"
+        // after protecting an app) until something else redrew the row.
+        let isProtected = state.store.isLocked(app.id)
+        let isOverridden = state.isCategoryOverridden(app)
+        let category = state.category(of: app)
+        return content.contextMenu {
             Button(isProtected ? "Stop Protecting \(app.name)" : "Protect \(app.name)") {
                 state.setLocked(app.id, !isProtected)
             }
@@ -499,7 +522,7 @@ private struct AppActions: ViewModifier {
             }
             Divider()
             Picker("Move to Category", selection: Binding(
-                get: { state.category(of: app) },
+                get: { category },
                 set: { state.setCategory($0, for: app) }
             )) {
                 ForEach(AppCategory.allCases, id: \.self) { category in
@@ -507,7 +530,7 @@ private struct AppActions: ViewModifier {
                 }
             }
             .pickerStyle(.menu)
-            if state.isCategoryOverridden(app) {
+            if isOverridden {
                 Button("Move Back to \(app.automaticCategory.title)") {
                     state.setCategory(app.automaticCategory, for: app)
                 }

@@ -2,6 +2,36 @@ import Foundation
 
 /// Small, deterministic rules for keeping unlock sessions safe across Spaces.
 enum PresencePolicy {
+    /// One of an app's windows as WindowServer lists it.
+    struct ServerWindow: Equatable, Sendable {
+        var id: UInt32
+        var width: Double
+        var height: Double
+    }
+
+    /// Smaller windows are strips and helpers (toolbars kept at a screen edge,
+    /// a closed window's leftovers), not windows the user works in.
+    static let minimumWindowSide: Double = 200
+
+    static func isMainWindow(_ window: ServerWindow) -> Bool {
+        window.width >= minimumWindowSide && window.height >= minimumWindowSide
+    }
+
+    /// The windows worth remembering from those an app has on screen.
+    static func shownWindowIDs(_ onScreen: [ServerWindow]) -> Set<UInt32> {
+        Set(onScreen.filter(isMainWindow).map(\.id))
+    }
+
+    /// The app's WindowServer windows that can be one it showed, now on
+    /// another Space. Many apps keep windows after they're closed (Catalyst,
+    /// Electron, apps that keep running after ⌘Q); those aren't on another
+    /// Space, they're gone. So only a window that was on screen counts, by its
+    /// ID. Before any was seen, any full-size window counts.
+    static func windowsThatMayBeParked(shown: Set<UInt32>, inWindowServer: [ServerWindow]) -> [ServerWindow] {
+        let main = inWindowServer.filter(isMainWindow)
+        return shown.isEmpty ? main : main.filter { shown.contains($0.id) }
+    }
+
     enum LeftScreenAction: Equatable {
         case relockNow
         /// Relock then, unless the user comes back to the app first.

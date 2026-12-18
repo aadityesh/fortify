@@ -136,6 +136,7 @@ final class AppMonitor {
         guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { return }
         switch PresencePolicy.actionAfterLeaving(store.settings(for: id), fullscreenGraceExpired: fullscreenGraceExpired) {
         case .stayUnlocked:
+            lockLog.notice("\(id, privacy: .public) left the screen (\(reason, privacy: .public)); stays unlocked until sleep or screen lock")
             return
         case .relockNow:
             relockAfterLeaving(app, reason: reason)
@@ -369,7 +370,9 @@ final class AppMonitor {
 
     private func appTerminated(_ app: NSRunningApplication) {
         if let id = app.bundleIdentifier {
-            sessionUnlocked.remove(id)
+            if sessionUnlocked.remove(id) != nil {
+                lockLog.notice("Relocked \(id, privacy: .public): quit")
+            }
             cancelPendingRelock(id)
         }
         presence.stop(app)
