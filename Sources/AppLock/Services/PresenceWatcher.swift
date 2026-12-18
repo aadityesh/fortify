@@ -34,7 +34,8 @@ final class PresenceWatcher {
     private var pollTimer: Timer?
     private var lastSpaceChange = Date.distantPast
     private var spaceObserver: NSObjectProtocol?
-    var fullScreenUnlockDuration: TimeInterval = 300
+    /// How long this app may stay unlocked while parked on another Space.
+    var fullScreenUnlockDuration: (NSRunningApplication) -> TimeInterval = { _ in LockSettings.standard.fullScreenUnlockDuration }
 
     init() {
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -196,7 +197,7 @@ final class PresenceWatcher {
         let hasUnminimizedWindow = windows.contains { !Self.isMinimized($0) }
         let hasWindowServerWindow = Self.hasWindowInWindowServer(pid: pid)
         let parkedUnlockExpired = entry.parkedOnOtherSpace && entry.parkedSince.map {
-            Date().timeIntervalSince($0) >= fullScreenUnlockDuration
+            Date().timeIntervalSince($0) >= fullScreenUnlockDuration(entry.app)
         } ?? false
         let keepParked = PresencePolicy.shouldKeepParkedUnlock(
             isParkedOnOtherSpace: entry.parkedOnOtherSpace,

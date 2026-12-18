@@ -33,10 +33,10 @@ final class AppMonitor {
     }
 
     func start() {
-        store.onRelockWhenLeavingChange = { [weak self] in self?.relockPreferenceChanged() }
-        presence.fullScreenUnlockDuration = store.fullScreenUnlockDuration
-        store.onFullScreenUnlockDurationChange = { [weak self] duration in
-            self?.presence.fullScreenUnlockDuration = duration
+        store.onRulesChange = { [weak self] old, new in self?.rulesChanged(from: old, to: new) }
+        let store = store
+        presence.fullScreenUnlockDuration = { app in
+            store.settings(for: app.bundleIdentifier).fullScreenUnlockDuration
         }
         // Leaving the screen (minimize, ⌘H, closing every window) relocks the app.
         presence.onLeftScreen = { [weak self] app, reason in
@@ -44,7 +44,7 @@ final class AppMonitor {
             // The full-screen grace period is independent from the optional
             // minimize/hide/close relock preference.
             guard PresencePolicy.shouldRelockAfterLeaving(
-                relockWhenLeaving: self.store.relockWhenLeaving,
+                relockWhenLeaving: self.store.settings(for: id).relockWhenLeaving,
                 fullscreenGraceExpired: reason == "full-screen grace expired"
             ) else { return }
             guard self.sessionUnlocked.remove(id) != nil else { return }
@@ -98,7 +98,8 @@ final class AppMonitor {
         }
         // ⌘H: relock straight away instead of waiting for the presence check.
         observe(ws, NSWorkspace.didHideApplicationNotification) { [weak self] app in
-            guard let self, self.store.relockWhenLeaving, let id = app.bundleIdentifier,
+            guard let self, let id = app.bundleIdentifier,
+                  self.store.settings(for: id).relockWhenLeaving,
                   self.sessionUnlocked.contains(id) else { return }
             self.sessionUnlocked.remove(id)
             self.presence.stop(app)
@@ -121,11 +122,13 @@ final class AppMonitor {
         }
     }
 
-    /// Keep watching unlocked apps when this preference changes. Fullscreen
-    /// Space timeouts still apply when ordinary leave relocking is off.
-    private func relockPreferenceChanged() {
+    /// Watch unlocked apps again when their relock setting changes. Fullscreen
+    /// Space timeouts still apply when ordinary leave relocking is off. Other
+    /// changes are read when next needed, so running timers aren't restarted.
+    private func rulesChanged(from old: LockRules, to new: LockRules) {
         for app in NSWorkspace.shared.runningApplications {
-            guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { continue }
+            guard let id = app.bundleIdentifier, sessionUnlocked.contains(id),
+                  old.settings(for: id).relockWhenLeaving != new.settings(for: id).relockWhenLeaving else { continue }
             presence.watch(app)
         }
     }
@@ -227,7 +230,7 @@ final class AppMonitor {
         notch.present(
             app: app,
             pinLength: store.pinLength,
-            useTouchID: store.useTouchID,
+            useTouchID: store.settings(for: app.bundleIdentifier).useTouchID,
             verify: { await store.verify($0) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in
