@@ -14,9 +14,6 @@ final class AppMonitor {
     private let presence = PresenceWatcher()
     private let lockGuard = LockGuard()
     private var sessionUnlocked: Set<String> = []
-    /// Unlocked apps that left the screen and relock after their relock delay,
-    /// unless they come back on screen first. Keyed by bundle ID.
-    private var pendingRelocks: [String: DispatchWorkItem] = [:]
     /// The app the user was in before opening a locked one; Esc goes back there.
     private var previousApp: NSRunningApplication?
     /// Apps the user was in, most recent first; the lock shortcut goes back to
@@ -25,8 +22,14 @@ final class AppMonitor {
     private let lockShortcut = GlobalHotKey()
     private lazy var notifier = LockNotifier()
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+    /// Polls how long the Mac has had no input, for the away lock.
+    private var idleTimer: Timer?
+    /// The away time has passed in this idle stretch; reset on input.
+    private var awayHandled = false
     /// Sleep or screen lock: AppLock's own window should lock too.
     var onSessionLocked: () -> Void = {}
+    /// Away from the Mac for the away time: AppLock's own window locks too.
+    var onAway: () -> Void = {}
     /// Just before a card appears (e.g. to put away our own window on another Space,
     /// so activating Fortify doesn't switch Spaces to it).
     var onWillPresentCard: () -> Void = {}
@@ -36,19 +39,15 @@ final class AppMonitor {
     }
 
     func start() {
-        store.onRulesChange = { [weak self] old, new in self?.rulesChanged(from: old, to: new) }
-        let store = store
-        presence.fullScreenUnlockDuration = { app in
-            store.settings(for: app.bundleIdentifier).fullScreenUnlockDuration
+        store.onRelockWhenLeavingChange = { [weak self] in self?.relockWhenLeavingChanged() }
+        let idleTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkAway() }
         }
+        idleTimer.tolerance = 1
+        self.idleTimer = idleTimer
         // Leaving the screen (minimize, ⌘H, closing every window) relocks the app.
         presence.onLeftScreen = { [weak self] app, reason in
-            self?.appLeftScreen(app, reason: reason, fullscreenGraceExpired: reason == "full-screen grace expired")
-        }
-        // Back before its relock delay ran out: it stays unlocked.
-        presence.onOnScreen = { [weak self] app in
-            guard let id = app.bundleIdentifier, self?.cancelPendingRelock(id) == true else { return }
-            lockLog.notice("\(id, privacy: .public) came back before its relock delay; stays unlocked")
+            self?.appLeftScreen(app, reason: reason)
         }
 
         lockGuard.lockedIDs = { [weak self] in self?.store.lockedIDs ?? [] }
@@ -95,7 +94,7 @@ final class AppMonitor {
         }
         // ⌘H: relock straight away instead of waiting for the presence check.
         observe(ws, NSWorkspace.didHideApplicationNotification) { [weak self] app in
-            self?.appLeftScreen(app, reason: "hidden", fullscreenGraceExpired: false)
+            self?.appLeftScreen(app, reason: "hidden")
         }
 
         // Re-lock everything when the Mac sleeps or the screen locks.
@@ -114,82 +113,62 @@ final class AppMonitor {
         }
     }
 
-    /// Watch unlocked apps again when their relock timing changes, dropping a
-    /// relock that was waiting: if the app is still off screen, the watch
-    /// reports it again and the new timing applies. Fullscreen Space timeouts
-    /// still apply when ordinary leave relocking is off. Other changes are read
-    /// when next needed, so running timers aren't restarted.
-    private func rulesChanged(from old: LockRules, to new: LockRules) {
+    /// Turned on: unlocked apps already off screen relock now (the watcher
+    /// reports them again). Turned off: nothing to do until they leave.
+    private func relockWhenLeavingChanged() {
         for app in NSWorkspace.shared.runningApplications {
-            guard let id = app.bundleIdentifier, sessionUnlocked.contains(id),
-                  old.settings(for: id).relockTiming != new.settings(for: id).relockTiming else { continue }
-            cancelPendingRelock(id)
+            guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { continue }
             presence.watch(app)
         }
     }
 
     // MARK: - Relocking after leaving
 
-    /// An unlocked app left the screen: relock it now, after its relock delay,
-    /// or not at all, as its relock timing says.
-    private func appLeftScreen(_ app: NSRunningApplication, reason: String, fullscreenGraceExpired: Bool) {
+    /// An unlocked app left the screen: relock it, unless "Lock when I leave
+    /// an app" is off.
+    private func appLeftScreen(_ app: NSRunningApplication, reason: String) {
         guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { return }
-        switch PresencePolicy.actionAfterLeaving(store.settings(for: id), fullscreenGraceExpired: fullscreenGraceExpired) {
-        case .stayUnlocked:
-            lockLog.notice("\(id, privacy: .public) left the screen (\(reason, privacy: .public)); stays unlocked until sleep or screen lock")
-            return
-        case .relockNow:
-            relockAfterLeaving(app, reason: reason)
-        case .relockAfter(let seconds):
-            // ⌘H is reported twice (here and by the watcher): the first sets the time.
-            guard pendingRelocks[id] == nil else { return }
-            lockLog.notice("\(id, privacy: .public) left the screen (\(reason, privacy: .public)); relocks in \(Int(seconds))s")
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated { self?.relockDelayEnded(app, reason: reason) }
-            }
-            pendingRelocks[id] = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
-        }
-    }
-
-    private func relockDelayEnded(_ app: NSRunningApplication, reason: String) {
-        guard let id = app.bundleIdentifier else { return }
-        pendingRelocks[id] = nil
-        guard !app.isTerminated, sessionUnlocked.contains(id) else { return }
-        // Back on screen in a way the watcher didn't see yet: keep it, and watch it again.
-        if PresenceWatcher.isOnScreen(app) {
-            presence.watch(app)
+        guard store.relockWhenLeaving else {
+            lockLog.notice("\(id, privacy: .public) left the screen (\(reason, privacy: .public)); stays unlocked (lock when leaving is off)")
             return
         }
-        relockAfterLeaving(app, reason: "\(reason), relock delay over")
+        relock(app, because: "left the screen (\(reason))")
     }
 
-    private func relockAfterLeaving(_ app: NSRunningApplication, reason: String) {
+    /// Locks an unlocked app again and hides it; opening it asks again.
+    private func relock(_ app: NSRunningApplication, because reason: String) {
         guard let id = app.bundleIdentifier, sessionUnlocked.remove(id) != nil else { return }
-        cancelPendingRelock(id)
         presence.stop(app)
-        lockLog.notice("Relocked \(id, privacy: .public): left the screen (\(reason, privacy: .public))")
+        lockLog.notice("Relocked \(id, privacy: .public): \(reason, privacy: .public)")
         // A process with no windows can remain frontmost; hiding it makes
         // reopening it observable (didUnhide) and the guard keeps it so.
         // Already hidden (⌘H): nothing to do.
         if !app.isHidden { lockGuard.enforce(app) }
     }
 
-    /// True if one was waiting.
-    @discardableResult
-    private func cancelPendingRelock(_ id: String) -> Bool {
-        guard let work = pendingRelocks.removeValue(forKey: id) else { return false }
-        work.cancel()
-        return true
-    }
+    // MARK: - Away from the Mac
 
-    private func cancelAllPendingRelocks() {
-        for work in pendingRelocks.values { work.cancel() }
-        pendingRelocks.removeAll()
+    /// Every 5s: once the Mac has had no input for the away time, every
+    /// unlocked app locks, and so does Fortify's own window. Once per idle stretch.
+    private func checkAway() {
+        let idle = CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState, eventType: CGEventType(rawValue: ~0)!
+        )
+        guard AwayLock.isDue(idleSeconds: idle, after: store.awayLockAfter) else {
+            awayHandled = false
+            return
+        }
+        guard !awayHandled else { return }
+        awayHandled = true
+        lockLog.notice("Away from the Mac for \(Int(idle))s: locking every app")
+        // Like the screen locking: hide them, no card until one is opened.
+        sessionUnlocked.removeAll()
+        presence.stopAll()
+        lockGuard.tick()
+        onAway()
     }
 
     private func sessionLocked() {
-        cancelAllPendingRelocks()
         sessionUnlocked.removeAll()
         presence.stopAll()
         notch.dismiss(result: .abandoned)
@@ -199,7 +178,6 @@ final class AppMonitor {
 
     /// "Lock all apps now": every locked app hides and asks again next time it's opened.
     func relockAll() {
-        cancelAllPendingRelocks()
         sessionUnlocked.removeAll()
         presence.stopAll()
         lockGuard.tick()
@@ -221,7 +199,6 @@ final class AppMonitor {
             return
         }
         sessionUnlocked.remove(id)
-        cancelPendingRelock(id)
         presence.stop(app)
         lockLog.notice("Relocked \(id, privacy: .public): lock shortcut")
         // Chosen before hiding: macOS would otherwise pick whichever app is next.
@@ -259,9 +236,8 @@ final class AppMonitor {
               id != Bundle.main.bundleIdentifier,
               store.isLocked(id), !app.isTerminated else { return }
         if sessionUnlocked.contains(id) {
-            // An unlocked app may have stopped its watcher after it was
-            // minimized/closed while ordinary relocking was disabled. Restart
-            // it on activation so a later fullscreen Space switch is timed.
+            // Its watcher may have stopped after it left the screen while
+            // "Lock when I leave an app" was off: watch it again.
             presence.watch(app)
             return
         }
@@ -288,7 +264,7 @@ final class AppMonitor {
         notch.present(
             app: app,
             pinLength: store.pinLength,
-            useTouchID: store.settings(for: app.bundleIdentifier).useTouchID,
+            useTouchID: store.useTouchID,
             verify: { await store.verify($0) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in
@@ -373,7 +349,6 @@ final class AppMonitor {
             if sessionUnlocked.remove(id) != nil {
                 lockLog.notice("Relocked \(id, privacy: .public): quit")
             }
-            cancelPendingRelock(id)
         }
         presence.stop(app)
         if notch.currentApp?.processIdentifier == app.processIdentifier {

@@ -53,8 +53,6 @@ final class PresenceWatcher {
     private var pollTimer: Timer?
     private var lastSpaceChange = Date.distantPast
     private var spaceObserver: NSObjectProtocol?
-    /// How long this app may stay unlocked while parked on another Space.
-    var fullScreenUnlockDuration: (NSRunningApplication) -> TimeInterval = { _ in LockSettings.standard.fullScreenUnlockDuration }
 
     init() {
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -230,16 +228,12 @@ final class PresenceWatcher {
         let windows = Self.axWindows(of: pid)
         let hasUnminimizedWindow = windows.contains { !Self.isMinimized($0) }
         let hasWindowServerWindow = !Self.windowsThatMayBeParked(pid: pid, shown: entry.shownWindowIDs).isEmpty
-        let parkedUnlockExpired = entry.parkedOnOtherSpace && entry.parkedSince.map {
-            Date().timeIntervalSince($0) >= fullScreenUnlockDuration(entry.app)
-        } ?? false
         let keepParked = PresencePolicy.shouldKeepParkedUnlock(
             isParkedOnOtherSpace: entry.parkedOnOtherSpace,
             hasAccessibilityWindows: !windows.isEmpty,
             hasUnminimizedWindow: hasUnminimizedWindow,
             hasWindowServerWindow: hasWindowServerWindow,
-            withinSpaceTransitionGrace: Date().timeIntervalSince(lastSpaceChange) < 1.5,
-            parkedUnlockExpired: parkedUnlockExpired
+            withinSpaceTransitionGrace: Date().timeIntervalSince(lastSpaceChange) < 1.5
         )
         if keepParked {
             entry.emptyChecks = 0
@@ -247,9 +241,7 @@ final class PresenceWatcher {
             watched[pid] = entry
             return
         }
-        // Keep the expired marker through the confirmation check so the final
-        // callback can distinguish timer expiry and hide the still-open app.
-        if entry.parkedOnOtherSpace && !parkedUnlockExpired {
+        if entry.parkedOnOtherSpace {
             entry.parkedOnOtherSpace = false
             entry.parkedSince = nil
             watched[pid] = entry
@@ -266,7 +258,7 @@ final class PresenceWatcher {
         }
         let app = entry.app
         stop(app)
-        onLeftScreen(app, parkedUnlockExpired ? "full-screen grace expired" : Self.describe(app, reason: reason))
+        onLeftScreen(app, Self.describe(app, reason: reason))
     }
 
     // MARK: - Presence

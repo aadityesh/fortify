@@ -16,13 +16,12 @@ final class LockStore {
         static let pinHash = "pinHash"
         static let pinSalt = "pinSalt"
         static let pinLength = "pinLength"
-        static let lockRules = "lockRules"
         static let lockShortcut = "lockShortcut"
-        /// 1.x kept one key per setting. Read once to fill `lockRules`, then
-        /// left in place so going back to 1.x keeps the settings it had.
-        static let legacyUseTouchID = "useTouchID"
-        static let legacyRelockWhenLeaving = "relockWhenLeaving"
-        static let legacyFullScreenUnlockDuration = "fullScreenUnlockDuration"
+        static let useTouchID = "useTouchID"
+        static let relockWhenLeaving = "relockWhenLeaving"
+        static let awayLockAfter = "awayLockAfter"
+        /// Left by 2.0 development builds (per-app rules); removed on launch.
+        static let obsoleteLockRules = "lockRules"
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -34,43 +33,25 @@ final class LockStore {
     private(set) var hasPIN: Bool
     private(set) var pinLength: Int
 
-    /// The global lock settings and each app's own changes to them.
-    private(set) var rules: LockRules {
+    /// Offer Touch ID on the lock card. The PIN always works too.
+    var useTouchID: Bool {
+        didSet { defaults.set(useTouchID, forKey: Key.useTouchID) }
+    }
+
+    /// Lock an unlocked app again once it leaves the screen (minimized, hidden,
+    /// or all windows closed). Off: it stays unlocked until you're away, the
+    /// Mac sleeps or locks, or the app quits.
+    var relockWhenLeaving: Bool {
         didSet {
-            guard rules != oldValue else { return }
-            defaults.set(rules.encoded(), forKey: Key.lockRules)
-            onRulesChange(oldValue, rules)
+            defaults.set(relockWhenLeaving, forKey: Key.relockWhenLeaving)
+            onRelockWhenLeavingChange()
         }
     }
-    /// Any lock setting changed, global or for one app: (before, after).
-    @ObservationIgnored var onRulesChange: (LockRules, LockRules) -> Void = { _, _ in }
+    @ObservationIgnored var onRelockWhenLeavingChange: () -> Void = {}
 
-    /// The settings in force for an app: the global ones with its own changes applied.
-    func settings(for bundleID: String?) -> LockSettings { rules.settings(for: bundleID) }
-
-    func rule(for bundleID: String) -> LockRule { rules.rule(for: bundleID) }
-
-    /// `.none` puts the app back on the global settings.
-    func setRule(_ rule: LockRule, for bundleID: String) { rules.setRule(rule, for: bundleID) }
-
-    /// The app has lock options of its own.
-    func hasOwnRule(_ bundleID: String) -> Bool { !rules.rule(for: bundleID).isEmpty }
-
-    // Global settings, as Settings and setup show them.
-
-    var useTouchID: Bool {
-        get { rules.global.useTouchID }
-        set { rules.global.useTouchID = newValue }
-    }
-
-    var relockTiming: RelockTiming {
-        get { rules.global.relockTiming }
-        set { rules.global.relockTiming = newValue }
-    }
-
-    var fullScreenUnlockDuration: TimeInterval {
-        get { rules.global.fullScreenUnlockDuration }
-        set { rules.global.fullScreenUnlockDuration = newValue }
+    /// Lock every unlocked app after this long with no input. 0: never.
+    var awayLockAfter: TimeInterval {
+        didSet { defaults.set(awayLockAfter, forKey: Key.awayLockAfter) }
     }
 
     /// Locks the unlocked app in front from anywhere. nil: off.
@@ -93,18 +74,10 @@ final class LockStore {
         lockedIDs = Set(order)
         hasPIN = defaults.string(forKey: Key.pinHash) != nil
         pinLength = max(4, defaults.integer(forKey: Key.pinLength))
-        if let data = defaults.data(forKey: Key.lockRules), let saved = LockRules.decoded(from: data) {
-            rules = saved
-        } else {
-            // First launch of 2.0 (or unreadable data): start from the 1.x settings.
-            let migrated = LockRules.migrated(
-                relockWhenLeaving: defaults.object(forKey: Key.legacyRelockWhenLeaving) as? Bool,
-                fullScreenUnlockDuration: defaults.object(forKey: Key.legacyFullScreenUnlockDuration) as? TimeInterval,
-                useTouchID: defaults.object(forKey: Key.legacyUseTouchID) as? Bool
-            )
-            rules = migrated
-            defaults.set(migrated.encoded(), forKey: Key.lockRules)
-        }
+        useTouchID = defaults.object(forKey: Key.useTouchID) as? Bool ?? true
+        relockWhenLeaving = defaults.object(forKey: Key.relockWhenLeaving) as? Bool ?? true
+        awayLockAfter = max(0, defaults.object(forKey: Key.awayLockAfter) as? TimeInterval ?? AwayLock.standard)
+        defaults.removeObject(forKey: Key.obsoleteLockRules)
         // Never set: the default. Turned off: stored as JSON null.
         if let data = defaults.data(forKey: Key.lockShortcut) {
             lockShortcut = try? JSONDecoder().decode(KeyCombo?.self, from: data)

@@ -21,8 +21,6 @@ final class AppState {
 
     var phase: Phase
     var showSettings = false
-    /// The app whose Lock Options sheet is open.
-    var lockOptionsApp: InstalledApp?
     /// Bumped by the "/" shortcut to focus the search field.
     var searchFocusToken = 0
     /// Set when quitting is allowed without unlocking (logout, explicit quit).

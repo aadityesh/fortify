@@ -32,25 +32,6 @@ enum PresencePolicy {
         return shown.isEmpty ? main : main.filter { shown.contains($0.id) }
     }
 
-    enum LeftScreenAction: Equatable {
-        case relockNow
-        /// Relock then, unless the user comes back to the app first.
-        case relockAfter(TimeInterval)
-        case stayUnlocked
-    }
-
-    /// An unlocked app left the screen (minimized, hidden, every window closed),
-    /// or its full-screen time on another desktop ran out. That time is its own
-    /// timer, so it relocks at once whatever the relock timing.
-    static func actionAfterLeaving(_ settings: LockSettings, fullscreenGraceExpired: Bool) -> LeftScreenAction {
-        if fullscreenGraceExpired { return .relockNow }
-        switch settings.relockTiming {
-        case .immediately: return .relockNow
-        case .after(let seconds): return .relockAfter(seconds)
-        case .onSleepOrLock: return .stayUnlocked
-        }
-    }
-
     /// How long a just-unlocked app may take to show its first window.
     static let firstWindowGrace: TimeInterval = 15
 
@@ -79,15 +60,16 @@ enum PresencePolicy {
         return bundleIdentifier?.hasPrefix("com.apple.Safari.WebApp.") == true
     }
 
+    /// An unlocked app off screen only because the user switched desktop
+    /// (Space) stays unlocked, like a window behind other windows: switching
+    /// away doesn't lock it. Being away from the Mac does.
     static func shouldKeepParkedUnlock(
         isParkedOnOtherSpace: Bool,
         hasAccessibilityWindows: Bool,
         hasUnminimizedWindow: Bool,
         hasWindowServerWindow: Bool,
-        withinSpaceTransitionGrace: Bool,
-        parkedUnlockExpired: Bool = false
+        withinSpaceTransitionGrace: Bool
     ) -> Bool {
-        if parkedUnlockExpired { return false }
         if withinSpaceTransitionGrace { return true }
         guard isParkedOnOtherSpace else { return false }
         // Accessibility can briefly return a stale, destroyed AX window after

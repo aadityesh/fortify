@@ -87,9 +87,6 @@ struct AppListView: View {
         .sheet(isPresented: $state.showSettings) {
             SettingsView().environment(state)
         }
-        .sheet(item: $state.lockOptionsApp) { app in
-            AppLockOptionsView(app: app, saved: state.store.rule(for: app.id)).environment(state)
-        }
         .onChange(of: state.searchFocusToken) { searchFocused = true }
         // Apps installed since the last scan show up when the list does.
         .task { state.catalog.reload() }
@@ -350,7 +347,7 @@ private struct AppRow: View {
                 Text(app.name)
                     .font(Typo.bodyMedium)
                     .lineLimit(1)
-                Text(protectionText(isProtected: isProtected, hasOwnOptions: state.store.hasOwnRule(app.id)))
+                Text((isProtected ? "Protected" : "Not protected"))
                     .font(Typo.caption)
                     .foregroundStyle(isProtected ? Palette.positiveText : Palette.textSecondary)
                     .lineLimit(1)
@@ -407,7 +404,7 @@ private struct AppCard: View {
                     .font(Typo.bodyMedium)
                     .lineLimit(1)
                 Text(state.groupByCategory
-                     ? protectionText(isProtected: isProtected, hasOwnOptions: state.store.hasOwnRule(app.id))
+                     ? (isProtected ? "Protected" : "Not protected")
                      : "\(isProtected ? "Protected" : "Not protected") · \(state.category(of: app).title)")
                     .font(Typo.caption)
                     .foregroundStyle(isProtected ? Palette.positiveText : Palette.textSecondary)
@@ -495,12 +492,6 @@ private struct SelectionCheck: View {
     }
 }
 
-/// "Protected", and whether the app has lock options of its own.
-private func protectionText(isProtected: Bool, hasOwnOptions: Bool) -> String {
-    guard isProtected else { return "Not protected" }
-    return hasOwnOptions ? "Protected · Own lock options" : "Protected"
-}
-
 /// Right-click menu shared by rows, cards and tiles.
 private struct AppActions: ViewModifier {
     @Environment(AppState.self) private var state
@@ -508,17 +499,14 @@ private struct AppActions: ViewModifier {
 
     func body(content: Content) -> some View {
         // Read here, not inside the menu: macOS keeps a context menu built
-        // once, so reading inside it left the menu stale (no "Lock Options…"
-        // after protecting an app) until something else redrew the row.
+        // once, so reading inside it left the menu stale (the wrong "Protect"
+        // item after protecting an app) until something else redrew the row.
         let isProtected = state.store.isLocked(app.id)
         let isOverridden = state.isCategoryOverridden(app)
         let category = state.category(of: app)
         return content.contextMenu {
             Button(isProtected ? "Stop Protecting \(app.name)" : "Protect \(app.name)") {
                 state.setLocked(app.id, !isProtected)
-            }
-            if isProtected {
-                Button("Lock Options…") { state.lockOptionsApp = app }
             }
             Divider()
             Picker("Move to Category", selection: Binding(

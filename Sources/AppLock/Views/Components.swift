@@ -128,7 +128,7 @@ extension View {
 
 // MARK: - Settings layout
 
-/// A titled card of settings rows, as in Settings and an app's lock options.
+/// A titled card of settings rows, as in Settings.
 struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content

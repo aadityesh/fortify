@@ -12,6 +12,9 @@ struct SettingsView: View {
     /// Read on open and when the app comes back, not per redraw (it asks coreauthd).
     @State private var touchID = Biometrics.status
     @State private var shortcutMessage: String?
+    /// Showing the minutes field: chosen "Custom…", or a time not in the menu.
+    @State private var customAway = false
+    private static let customTag: TimeInterval = -1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -57,7 +60,10 @@ struct SettingsView: View {
         .frame(width: 600, height: 640)
         .background(Palette.background)
         .foregroundStyle(Palette.textPrimary)
-        .onAppear(perform: refreshLoginMessage)
+        .onAppear {
+            refreshLoginMessage()
+            customAway = !AwayLock.isPreset(state.store.awayLockAfter)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAccessibility = AppHider.hasAccessibility
             touchID = Biometrics.status
@@ -109,28 +115,34 @@ struct SettingsView: View {
     private var lockingSection: some View {
         @Bindable var store = state.store
         return section("Locking") {
-            row(title: "Relock when I leave an app", subtitle: RelockTimingText.subtitle(store.relockTiming)) {
-                Picker("Relock when I leave an app", selection: $store.relockTiming) {
-                    ForEach(RelockTiming.choices(including: store.relockTiming), id: \.self) {
-                        Text($0.title).tag($0)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
+            row(title: "Lock when I leave an app", subtitle: leaveSubtitle(store.relockWhenLeaving)) {
+                Toggle("Lock when I leave an app", isOn: $store.relockWhenLeaving)
+                    .labelsHidden()
+                    .toggleStyle(GreenToggleStyle())
             }
             divider
-            row(
-                title: "Full-screen apps",
-                subtitle: "How long one stays unlocked after you switch to another desktop."
-            ) {
-                Picker("Full-screen apps stay unlocked for", selection: $store.fullScreenUnlockDuration) {
-                    ForEach(DurationText.choices(LockSettings.fullScreenDurations, including: store.fullScreenUnlockDuration), id: \.self) {
-                        Text(DurationText.text($0)).tag($0)
+            row(title: "Lock when I'm away", subtitle: awaySubtitle(store.awayLockAfter)) {
+                HStack(spacing: 8) {
+                    if customAway {
+                        TextField("Minutes", value: customAwayMinutes, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 56)
+                            .help("1 to \(AwayLock.customMinutes.upperBound) minutes")
+                        Text("min")
+                            .font(Typo.body)
+                            .foregroundStyle(Palette.textSecondary)
+                            .fixedSize()
                     }
+                    Picker("Lock when I'm away", selection: awayChoice) {
+                        ForEach(AwayLock.presets, id: \.self) { Text(AwayLock.title($0)).tag($0) }
+                        Divider()
+                        Text("Custom…").tag(Self.customTag)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
                 .fixedSize()
             }
             divider
@@ -216,6 +228,45 @@ struct SettingsView: View {
             return "Another app is using \(shortcut.display). Click to choose another."
         }
         return "Locks the app you're in and takes you back to the one before."
+    }
+
+    private func leaveSubtitle(_ on: Bool) -> String {
+        on ? "Minimizing, hiding or closing an unlocked app locks it again. Switching apps doesn't."
+           : "Unlocked apps stay unlocked until you're away, the Mac sleeps, or they quit."
+    }
+
+    private func awaySubtitle(_ seconds: TimeInterval) -> String {
+        guard seconds > 0 else {
+            return "Unlocked apps stay unlocked however long you're away from your Mac."
+        }
+        return "After \(DurationText.text(seconds)) with no keyboard, mouse or trackpad use, every unlocked app and \(AppInfo.name) lock again."
+    }
+
+    // MARK: - Away time
+
+    /// The menu's choice: a preset, or "Custom…" while the minutes field shows.
+    private var awayChoice: Binding<TimeInterval> {
+        Binding(
+            get: { customAway ? Self.customTag : state.store.awayLockAfter },
+            set: { choice in
+                if choice == Self.customTag {
+                    customAway = true
+                    // Start the field from the current time; "Never" has none.
+                    if state.store.awayLockAfter == 0 { state.store.awayLockAfter = AwayLock.standard }
+                } else {
+                    customAway = false
+                    state.store.awayLockAfter = choice
+                }
+            }
+        )
+    }
+
+    /// The typed minutes, kept between 1 minute and a day.
+    private var customAwayMinutes: Binding<Int> {
+        Binding(
+            get: { Int(state.store.awayLockAfter / 60) },
+            set: { state.store.awayLockAfter = AwayLock.customSeconds(minutes: $0) }
+        )
     }
 
     private var appearanceSubtitle: String {

@@ -2,23 +2,6 @@ import XCTest
 @testable import PresencePolicy
 
 final class PresencePolicyTests: XCTestCase {
-    func testFullscreenTimeoutRelocksWhenLeaveRelockingIsDisabled() {
-        var settings = LockSettings.standard
-        settings.relockTiming = .onSleepOrLock
-        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: true), .relockNow)
-        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .stayUnlocked)
-        settings.relockTiming = .immediately
-        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .relockNow)
-    }
-
-    func testRelockDelayWaitsAfterLeaving() {
-        var settings = LockSettings.standard
-        settings.relockTiming = .after(300)
-        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: false), .relockAfter(300))
-        // The full-screen time is its own timer: no extra wait on top of it.
-        XCTAssertEqual(PresencePolicy.actionAfterLeaving(settings, fullscreenGraceExpired: true), .relockNow)
-    }
-
     func testJustUnlockedAppIsNotRelockedBeforeItsFirstWindowAppears() {
         // A Chrome web app had no window 2s after unlock and was relocked as "closed".
         XCTAssertTrue(PresencePolicy.shouldWaitForFirstWindow(hasBeenOnScreen: false, secondsSinceWatchStarted: 2))
@@ -143,25 +126,14 @@ final class PresencePolicyTests: XCTestCase {
         ))
     }
 
-    func testParkedAppRelocksWhenConfiguredDurationExpires() {
-        XCTAssertFalse(PresencePolicy.shouldKeepParkedUnlock(
+    func testAppParkedOnAnotherDesktopStaysUnlocked() {
+        // Switching desktops never locks: there's no time limit any more.
+        XCTAssertTrue(PresencePolicy.shouldKeepParkedUnlock(
             isParkedOnOtherSpace: true,
             hasAccessibilityWindows: true,
             hasUnminimizedWindow: true,
             hasWindowServerWindow: true,
-            withinSpaceTransitionGrace: false,
-            parkedUnlockExpired: true
-        ))
-    }
-
-    func testExpiredParkedUnlockOverridesRecentSpaceTransitionGrace() {
-        XCTAssertFalse(PresencePolicy.shouldKeepParkedUnlock(
-            isParkedOnOtherSpace: true,
-            hasAccessibilityWindows: true,
-            hasUnminimizedWindow: true,
-            hasWindowServerWindow: true,
-            withinSpaceTransitionGrace: true,
-            parkedUnlockExpired: true
+            withinSpaceTransitionGrace: false
         ))
     }
 
