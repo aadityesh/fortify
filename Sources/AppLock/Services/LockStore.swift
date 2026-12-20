@@ -17,6 +17,7 @@ final class LockStore {
         static let pinSalt = "pinSalt"
         static let pinLength = "pinLength"
         static let lockShortcut = "lockShortcut"
+        static let lockAllShortcut = "lockAllShortcut"
         static let useTouchID = "useTouchID"
         static let relockWhenLeaving = "relockWhenLeaving"
         static let awayLockAfter = "awayLockAfter"
@@ -64,8 +65,19 @@ final class LockStore {
     @ObservationIgnored var onLockShortcutChange: (KeyCombo?) -> Void = { _ in }
     /// macOS refused the shortcut (not saved; it's rechecked on every change).
     var lockShortcutRefused = false
-    /// Settings is recording a new shortcut: the current one is let go meanwhile,
-    /// or pressing it again would lock instead of being recorded.
+
+    /// Locks every protected app and Fortify's own window from anywhere. nil: off.
+    var lockAllShortcut: KeyCombo? {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(lockAllShortcut), forKey: Key.lockAllShortcut)
+            onLockAllShortcutChange(lockAllShortcut)
+        }
+    }
+    @ObservationIgnored var onLockAllShortcutChange: (KeyCombo?) -> Void = { _ in }
+    var lockAllShortcutRefused = false
+
+    /// Settings is recording a new shortcut: both are let go meanwhile, or
+    /// pressing one would lock instead of being recorded.
     @ObservationIgnored var onRecordingShortcut: (Bool) -> Void = { _ in }
 
     init() {
@@ -79,11 +91,13 @@ final class LockStore {
         awayLockAfter = max(0, defaults.object(forKey: Key.awayLockAfter) as? TimeInterval ?? AwayLock.standard)
         defaults.removeObject(forKey: Key.obsoleteLockRules)
         // Never set: the default. Turned off: stored as JSON null.
-        if let data = defaults.data(forKey: Key.lockShortcut) {
-            lockShortcut = try? JSONDecoder().decode(KeyCombo?.self, from: data)
-        } else {
-            lockShortcut = .lockAppDefault
-        }
+        lockShortcut = Self.shortcut(defaults.data(forKey: Key.lockShortcut), default: .lockAppDefault)
+        lockAllShortcut = Self.shortcut(defaults.data(forKey: Key.lockAllShortcut), default: .lockAllDefault)
+    }
+
+    private static func shortcut(_ data: Data?, default combo: KeyCombo) -> KeyCombo? {
+        guard let data else { return combo }
+        return try? JSONDecoder().decode(KeyCombo?.self, from: data)
     }
 
     // MARK: Locked apps

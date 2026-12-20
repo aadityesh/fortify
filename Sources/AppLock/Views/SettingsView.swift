@@ -12,6 +12,7 @@ struct SettingsView: View {
     /// Read on open and when the app comes back, not per redraw (it asks coreauthd).
     @State private var touchID = Biometrics.status
     @State private var shortcutMessage: String?
+    @State private var lockAllMessage: String?
     /// Showing the minutes field: chosen "Custom…", or a time not in the menu.
     @State private var customAway = false
     private static let customTag: TimeInterval = -1
@@ -146,10 +147,22 @@ struct SettingsView: View {
                 .fixedSize()
             }
             divider
-            row(title: "Lock shortcut", subtitle: shortcutSubtitle) {
+            row(title: "Lock app shortcut", subtitle: shortcutSubtitle) {
                 ShortcutRecorder(
                     shortcut: $store.lockShortcut,
                     message: $shortcutMessage,
+                    name: "Lock app shortcut",
+                    conflict: { $0.sameKeys(as: state.store.lockAllShortcut) ? "That's the Lock All shortcut. Choose another." : nil },
+                    onRecording: { state.store.onRecordingShortcut($0) }
+                )
+            }
+            divider
+            row(title: "Lock all shortcut", subtitle: lockAllSubtitle) {
+                ShortcutRecorder(
+                    shortcut: $store.lockAllShortcut,
+                    message: $lockAllMessage,
+                    name: "Lock all shortcut",
+                    conflict: { $0.sameKeys(as: state.store.lockShortcut) ? "That's the Lock app shortcut. Choose another." : nil },
                     onRecording: { state.store.onRecordingShortcut($0) }
                 )
             }
@@ -228,6 +241,17 @@ struct SettingsView: View {
             return "Another app is using \(shortcut.display). Click to choose another."
         }
         return "Locks the app you're in and takes you back to the one before."
+    }
+
+    private var lockAllSubtitle: String {
+        if let lockAllMessage { return lockAllMessage }
+        guard let shortcut = state.store.lockAllShortcut else {
+            return "Off. Click to choose one."
+        }
+        if state.store.lockAllShortcutRefused {
+            return "Another app is using \(shortcut.display). Click to choose another."
+        }
+        return "Locks every protected app and \(AppInfo.name), from anywhere."
     }
 
     private func leaveSubtitle(_ on: Bool) -> String {

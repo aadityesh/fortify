@@ -9,8 +9,8 @@ user-facing summary at release.
 
 | Step | What | Status |
 | --- | --- | --- |
-| 1–3 | Simpler locking: one leave rule, an away time, no per-app options | In progress |
-| 4 | More shortcuts, such as Lock All | Planned |
+| 1–3 | Simpler locking: one leave rule, an away time, no per-app options | Done |
+| 4 | Lock All shortcut | In progress |
 | 7 | Choose what the menu bar shows | Planned |
 | 8 | Lock card look | Planned |
 | 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password | Planned |
@@ -19,6 +19,51 @@ user-facing summary at release.
 - **Dropped:** step 5 (lock profiles) and step 6 (schedules and conditions).
   They add more rules to reason about, which is what the simplification
   removes.
+
+- **Step 4 scope:** only a Lock All shortcut. "Unlock all" would weaken the
+  lock, and Pause no longer exists.
+
+---
+
+## Step 4: Lock All shortcut
+
+### For users
+
+- **Settings → Locking → Lock all shortcut**: locks every protected app and
+  Fortify's own window from anywhere, like "Lock All Apps Now" in the menu
+  bar. The default is **⌃⇧⌘L** (the lock shortcut plus ⇧). Click to record
+  another; Delete turns it off.
+- The lock shortcut row is now called **Lock app shortcut**.
+- The two shortcuts can't be the same: recording one that the other uses
+  says so and waits for another.
+- If another app already has the shortcut, the row says so, as the lock
+  shortcut does.
+
+### How it works
+
+- **Hot keys** ([GlobalHotKey.swift](../Sources/AppLock/Services/GlobalHotKey.swift)):
+  each shortcut has its own ID. Carbon passes every hot key to every
+  handler, so each one now checks the ID and passes on presses that aren't
+  its own. Without this, either shortcut would have run both actions.
+- **Store** ([LockStore.swift](../Sources/AppLock/Services/LockStore.swift)):
+  `lockAllShortcut` (key `lockAllShortcut`, JSON as for `lockShortcut`;
+  never set means the default, off is stored as null), `lockAllShortcutRefused`.
+- **Monitor** ([AppMonitor.swift](../Sources/AppLock/Services/AppMonitor.swift)):
+  the shortcut runs `relockAll()` and `onLockAll`, which locks the main
+  window. Recording either shortcut lets go of both meanwhile.
+- **Key combos** ([KeyCombo.swift](../Sources/AppLock/Services/KeyCombo.swift)):
+  `lockAllDefault` and `sameKeys(as:)`, which compares the key and modifiers
+  but not the printed label.
+- **UI**: [ShortcutRecorder.swift](../Sources/AppLock/Views/ShortcutRecorder.swift)
+  takes a `conflict` check and a VoiceOver name;
+  [SettingsView.swift](../Sources/AppLock/Views/SettingsView.swift) has the new row.
+
+### Tests
+
+- 2 new in [KeyComboTests.swift](../Tests/PresencePolicyTests/KeyComboTests.swift):
+  the Lock All default is valid and differs from the lock shortcut, and
+  `sameKeys` ignores the label.
+- 70 tests pass; the app builds. Settings rendered and checked.
 
 ---
 

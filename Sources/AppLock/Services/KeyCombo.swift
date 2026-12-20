@@ -21,6 +21,15 @@ struct KeyCombo: Codable, Equatable, Sendable {
     /// (Lock Screen). ⌘L would take the address bar from every browser.
     static let lockAppDefault = KeyCombo(keyCode: 0x25, modifiers: [.control, .command], key: "L")
 
+    /// ⌃⇧⌘L: the lock shortcut plus ⇧, for "all".
+    static let lockAllDefault = KeyCombo(keyCode: 0x25, modifiers: [.control, .shift, .command], key: "L")
+
+    /// Same keys pressed, whatever the key's label was when recorded.
+    func sameKeys(as other: KeyCombo?) -> Bool {
+        guard let other else { return false }
+        return keyCode == other.keyCode && modifiers == other.modifiers
+    }
+
     /// In the order macOS menus print them: ⌃⌥⇧⌘.
     var display: String {
         var text = ""

@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let monitor = AppMonitor(store: state.store)
         monitor.onSessionLocked = { [weak self] in self?.state.lock(reason: "screen locked or Mac slept") }
         monitor.onAway = { [weak self] in self?.state.lock(reason: "away from the Mac") }
+        monitor.onLockAll = { [weak self] in self?.state.lock(reason: "Lock All shortcut") }
         monitor.onWillPresentCard = { [weak self] in self?.closeWindowOnOtherSpace() }
         monitor.start()
         self.monitor = monitor

@@ -8,6 +8,10 @@ struct ShortcutRecorder: View {
     @Binding var shortcut: KeyCombo?
     /// What to tell the user while recording (nil when idle).
     @Binding var message: String?
+    /// What the shortcut does, for VoiceOver ("Lock app shortcut").
+    var name = "Lock shortcut"
+    /// Why a combo can't be used here (another shortcut has it), or nil.
+    var conflict: (KeyCombo) -> String? = { _ in nil }
     /// Recording started or ended.
     var onRecording: (Bool) -> Void = { _ in }
 
@@ -22,7 +26,7 @@ struct ShortcutRecorder: View {
         }
         .buttonStyle(OutlineButtonStyle())
         .font(Typo.bodyMedium)
-        .accessibilityLabel(recording ? "Recording shortcut" : "Lock shortcut \(shortcut?.display ?? "off")")
+        .accessibilityLabel(recording ? "Recording shortcut" : "\(name) \(shortcut?.display ?? "off")")
         .onDisappear(perform: stop)
     }
 
@@ -69,7 +73,12 @@ struct ShortcutRecorder: View {
             message = problem
             return true
         }
-        shortcut = KeyCombo(keyCode: UInt32(keyCode), modifiers: modifiers, key: Self.keyName(event))
+        let combo = KeyCombo(keyCode: UInt32(keyCode), modifiers: modifiers, key: Self.keyName(event))
+        if let conflict = conflict(combo) {
+            message = conflict
+            return true
+        }
+        shortcut = combo
         stop()
         return true
     }

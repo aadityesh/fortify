@@ -10,6 +10,20 @@ final class KeyComboTests: XCTestCase {
         XCTAssertNil(KeyCombo.problem(keyCode: l, modifiers: KeyCombo.lockAppDefault.modifiers))
     }
 
+    func testLockAllDefaultIsControlShiftCommandL() {
+        XCTAssertEqual(KeyCombo.lockAllDefault.display, "⌃⇧⌘L")
+        XCTAssertNil(KeyCombo.problem(keyCode: l, modifiers: KeyCombo.lockAllDefault.modifiers))
+        XCTAssertFalse(KeyCombo.lockAllDefault.sameKeys(as: .lockAppDefault))
+    }
+
+    func testSameKeysIgnoresTheLabel() {
+        // Recorded on another keyboard layout, the same key can print differently.
+        let relabelled = KeyCombo(keyCode: l, modifiers: [.control, .command], key: "l")
+        XCTAssertTrue(relabelled.sameKeys(as: .lockAppDefault))
+        XCTAssertFalse(relabelled.sameKeys(as: .lockAllDefault))
+        XCTAssertFalse(relabelled.sameKeys(as: nil))
+    }
+
     func testDisplayUsesMenuOrder() {
         let combo = KeyCombo(keyCode: l, modifiers: [.command, .shift, .option, .control], key: "L")
         XCTAssertEqual(combo.display, "⌃⌥⇧⌘L")

@@ -19,7 +19,8 @@ final class AppMonitor {
     /// Apps the user was in, most recent first; the lock shortcut goes back to
     /// the one before the app it locks.
     private var recentApps: [NSRunningApplication] = []
-    private let lockShortcut = GlobalHotKey()
+    private let lockShortcut = GlobalHotKey(id: 1, name: "lock")
+    private let lockAllShortcut = GlobalHotKey(id: 2, name: "lock all")
     private lazy var notifier = LockNotifier()
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
     /// Polls how long the Mac has had no input, for the away lock.
@@ -30,6 +31,8 @@ final class AppMonitor {
     var onSessionLocked: () -> Void = {}
     /// Away from the Mac for the away time: AppLock's own window locks too.
     var onAway: () -> Void = {}
+    /// The Lock All shortcut: AppLock's own window locks too.
+    var onLockAll: () -> Void = {}
     /// Just before a card appears (e.g. to put away our own window on another Space,
     /// so activating Fortify doesn't switch Spaces to it).
     var onWillPresentCard: () -> Void = {}
@@ -58,9 +61,23 @@ final class AppMonitor {
         lockShortcut.onPress = { [weak self] in self?.lockFrontmost() }
         registerLockShortcut(store.lockShortcut)
         store.onLockShortcutChange = { [weak self] combo in self?.registerLockShortcut(combo) }
+        lockAllShortcut.onPress = { [weak self] in
+            guard let self else { return }
+            lockLog.notice("Lock All shortcut")
+            self.relockAll()
+            self.onLockAll()
+        }
+        registerLockAllShortcut(store.lockAllShortcut)
+        store.onLockAllShortcutChange = { [weak self] combo in self?.registerLockAllShortcut(combo) }
         store.onRecordingShortcut = { [weak self] recording in
             guard let self else { return }
-            if recording { self.lockShortcut.unregister() } else { self.registerLockShortcut(self.store.lockShortcut) }
+            if recording {
+                self.lockShortcut.unregister()
+                self.lockAllShortcut.unregister()
+            } else {
+                self.registerLockShortcut(self.store.lockShortcut)
+                self.registerLockAllShortcut(self.store.lockAllShortcut)
+            }
         }
         if let front = NSWorkspace.shared.frontmostApplication { noteRecent(front) }
 
@@ -188,6 +205,10 @@ final class AppMonitor {
 
     private func registerLockShortcut(_ combo: KeyCombo?) {
         store.lockShortcutRefused = !lockShortcut.register(combo)
+    }
+
+    private func registerLockAllShortcut(_ combo: KeyCombo?) {
+        store.lockAllShortcutRefused = !lockAllShortcut.register(combo)
     }
 
     /// The lock shortcut: the unlocked app in front locks at once, and the user
