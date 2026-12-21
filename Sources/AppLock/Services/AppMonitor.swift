@@ -219,9 +219,38 @@ final class AppMonitor {
             NSSound.beep()
             return
         }
-        sessionUnlocked.remove(id)
+        lockInFront(app, because: "lock shortcut")
+        notifier.appLocked(app)
+    }
+
+    /// Protected apps unlocked right now, by name (the menu bar lists them).
+    var unlockedApps: [NSRunningApplication] {
+        var seen: Set<String> = []
+        return NSWorkspace.shared.runningApplications
+            .filter { app in
+                guard let id = app.bundleIdentifier, !app.isTerminated,
+                      sessionUnlocked.contains(id), store.isLocked(id) else { return false }
+                return seen.insert(id).inserted
+            }
+            .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
+    }
+
+    /// Locks one unlocked app now (from the menu bar). In front, it goes as
+    /// with the lock shortcut; otherwise it's hidden.
+    func lock(_ app: NSRunningApplication) {
+        guard let id = app.bundleIdentifier, sessionUnlocked.contains(id) else { return }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+            lockInFront(app, because: "menu bar")
+        } else {
+            relock(app, because: "menu bar")
+        }
+    }
+
+    /// Locks the app in front and takes the user back to the one before it.
+    private func lockInFront(_ app: NSRunningApplication, because reason: String) {
+        guard let id = app.bundleIdentifier, sessionUnlocked.remove(id) != nil else { return }
         presence.stop(app)
-        lockLog.notice("Relocked \(id, privacy: .public): lock shortcut")
+        lockLog.notice("Relocked \(id, privacy: .public): \(reason, privacy: .public)")
         // Chosen before hiding: macOS would otherwise pick whichever app is next.
         let guarded = mustStayHidden()
         let back = recentApps.first {
@@ -232,7 +261,6 @@ final class AppMonitor {
             DispatchQueue.global(qos: .userInteractive).async { AppHider.activate(back) }
         }
         lockGuard.lockNow(app)
-        notifier.appLocked(app)
     }
 
     /// Ordinary apps (Dock icon), not Fortify itself.

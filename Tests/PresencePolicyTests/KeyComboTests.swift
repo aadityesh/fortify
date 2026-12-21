@@ -16,6 +16,15 @@ final class KeyComboTests: XCTestCase {
         XCTAssertFalse(KeyCombo.lockAllDefault.sameKeys(as: .lockAppDefault))
     }
 
+    func testMenuKeyIsTheLowercaseCharacter() {
+        XCTAssertEqual(KeyCombo.lockAllDefault.menuKey, "l")
+        XCTAssertEqual(KeyCombo(keyCode: 0x12, modifiers: [.control, .command], key: "1").menuKey, "1")
+        // Keys a menu can't show from a character.
+        XCTAssertNil(KeyCombo(keyCode: 0x60, modifiers: [.control, .command], key: "F5").menuKey)
+        XCTAssertNil(KeyCombo(keyCode: 0x31, modifiers: [.control, .command], key: "Space").menuKey)
+        XCTAssertNil(KeyCombo(keyCode: 0x7B, modifiers: [.control, .command], key: "←").menuKey)
+    }
+
     func testSameKeysIgnoresTheLabel() {
         // Recorded on another keyboard layout, the same key can print differently.
         let relabelled = KeyCombo(keyCode: l, modifiers: [.control, .command], key: "l")

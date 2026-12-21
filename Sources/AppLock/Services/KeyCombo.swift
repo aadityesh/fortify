@@ -24,6 +24,13 @@ struct KeyCombo: Codable, Equatable, Sendable {
     /// ⌃⇧⌘L: the lock shortcut plus ⇧, for "all".
     static let lockAllDefault = KeyCombo(keyCode: 0x25, modifiers: [.control, .shift, .command], key: "L")
 
+    /// The key as an AppKit menu item's key equivalent, so a menu can show the
+    /// shortcut. nil for keys a menu can't show from a character (F5, Space, arrows).
+    var menuKey: String? {
+        guard key.count == 1, key != " ", key.unicodeScalars.allSatisfy(\.isASCII) else { return nil }
+        return key.lowercased()
+    }
+
     /// Same keys pressed, whatever the key's label was when recorded.
     func sameKeys(as other: KeyCombo?) -> Bool {
         guard let other else { return false }

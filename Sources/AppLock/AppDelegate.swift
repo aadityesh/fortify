@@ -14,7 +14,7 @@ enum AppLockMain {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     let state = AppState()
     private var monitor: AppMonitor?
     private var window: NSWindow?
@@ -178,14 +178,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item.button?.toolTip = AppInfo.name
 
         let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+    }
+
+    /// Built each time it opens, so it lists the apps unlocked right now.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === statusItem?.menu else { return }
+        menu.removeAllItems()
         menu.addItem(menuItem("Open \(AppInfo.name)", #selector(menuOpen)))
-        menu.addItem(menuItem("Lock All Apps Now", #selector(menuLockNow)))
+        menu.addItem(.separator())
+        // Locking is always safe, so these work while Fortify is locked too.
+        let unlocked = monitor?.unlockedApps ?? []
+        if !unlocked.isEmpty {
+            menu.addItem(.sectionHeader(title: "Unlocked Now"))
+            for app in unlocked {
+                let item = menuItem("Lock \(app.localizedName ?? app.bundleIdentifier ?? "App")", #selector(menuLockApp(_:)))
+                item.representedObject = app
+                item.image = Self.menuIcon(for: app)
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
+        let lockAll = menuItem("Lock All Apps Now", #selector(menuLockNow))
+        Self.show(state.store.lockAllShortcut, on: lockAll)
+        menu.addItem(lockAll)
         menu.addItem(.separator())
         menu.addItem(menuItem("Settings…", #selector(openSettings(_:))))
         menu.addItem(.separator())
         menu.addItem(menuItem("Quit \(AppInfo.name)…", #selector(menuQuit)))
-        item.menu = menu
-        statusItem = item
+    }
+
+    @objc private func menuLockApp(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? NSRunningApplication else { return }
+        monitor?.lock(app)
+    }
+
+    private static func menuIcon(for app: NSRunningApplication) -> NSImage? {
+        guard let icon = app.icon?.copy() as? NSImage else { return nil }
+        icon.size = NSSize(width: 16, height: 16)
+        return icon
+    }
+
+    /// Prints a shortcut next to a menu item, as macOS menus do.
+    private static func show(_ combo: KeyCombo?, on item: NSMenuItem) {
+        guard let combo, let key = combo.menuKey else { return }
+        var mask: NSEvent.ModifierFlags = []
+        if combo.modifiers.contains(.control) { mask.insert(.control) }
+        if combo.modifiers.contains(.option) { mask.insert(.option) }
+        if combo.modifiers.contains(.shift) { mask.insert(.shift) }
+        if combo.modifiers.contains(.command) { mask.insert(.command) }
+        item.keyEquivalent = key
+        item.keyEquivalentModifierMask = mask
     }
 
     /// Fortify's fortress-and-keyhole mark, as a template image so the menu bar

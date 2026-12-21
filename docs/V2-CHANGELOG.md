@@ -10,8 +10,8 @@ user-facing summary at release.
 | Step | What | Status |
 | --- | --- | --- |
 | 1–3 | Simpler locking: one leave rule, an away time, no per-app options | Done |
-| 4 | Lock All shortcut | In progress |
-| 7 | Choose what the menu bar shows | Planned |
+| 4 | Lock All shortcut | Done |
+| 7 | Menu bar: lock unlocked apps one by one | In progress |
 | 8 | Lock card look | Planned |
 | 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password | Planned |
 | 10 | Export and import settings | Planned |
@@ -20,8 +20,45 @@ user-facing summary at release.
   They add more rules to reason about, which is what the simplification
   removes.
 
+- **Step 7 scope:** no new setting. Instead of choosing what the menu
+  shows, the menu shows what's useful now: the unlocked apps.
 - **Step 4 scope:** only a Lock All shortcut. "Unlock all" would weaken the
   lock, and Pause no longer exists.
+
+---
+
+## Step 7: Menu bar
+
+### For users
+
+- **Unlocked Now**: the menu lists each protected app that's unlocked, with
+  its icon. Click **Lock WhatsApp** (for example) to lock just that one.
+  - In front: it locks as with the lock shortcut, and you're back in the
+    app you were in before.
+  - Behind: it's hidden and asks again when opened.
+  - Nothing unlocked: the section isn't shown.
+- **Lock All Apps Now** shows its shortcut (⌃⇧⌘L by default). Keys a menu
+  can't print, such as F5 or Space, aren't shown.
+- Locking from the menu works while Fortify itself is locked.
+
+### How it works
+
+- **Menu** ([AppDelegate.swift](../Sources/AppLock/AppDelegate.swift)):
+  rebuilt each time it opens (`NSMenuDelegate.menuNeedsUpdate`).
+- **Monitor** ([AppMonitor.swift](../Sources/AppLock/Services/AppMonitor.swift)):
+  - `unlockedApps`: running protected apps unlocked this session, one per
+    bundle ID, sorted by name.
+  - `lock(_:)`: the app in front goes through `lockInFront` (shared with the
+    lock shortcut, which alone also posts its notification); any other is
+    relocked and hidden. Logged as "Relocked …: menu bar".
+- **Key combos** ([KeyCombo.swift](../Sources/AppLock/Services/KeyCombo.swift)):
+  `menuKey`, the character a menu item shows for the shortcut.
+
+### Tests
+
+- 1 new in [KeyComboTests.swift](../Tests/PresencePolicyTests/KeyComboTests.swift):
+  `menuKey` for letters and digits, and nil for F5, Space and arrows.
+- 71 tests pass; the app builds.
 
 ---
 
