@@ -73,6 +73,10 @@ final class NotchModel {
     var visible = false
     var appName = ""
     var icon: NSImage?
+    /// Off: the card says "This app is locked" and shows Fortify's mark.
+    var showsApp = true
+    /// The user's own message, instead of "Unlock to open it".
+    var note: String?
     var entered = ""
     var isVerifyingPIN = false
     var pinLength = 4
@@ -161,6 +165,8 @@ final class NotchPanelController {
         app: NSRunningApplication,
         pinLength: Int,
         useTouchID: Bool,
+        showsApp: Bool = true,
+        note: String? = nil,
         verify: @escaping (String) async -> PINVerification,
         setPIN: @escaping (String) -> Void,
         completion: @escaping (NotchResult) -> Void,
@@ -192,7 +198,9 @@ final class NotchPanelController {
         let screen = targetScreen()
         let geometry = NotchGeometry(screen: screen)
         model.appName = app.localizedName ?? "This app"
-        model.icon = app.icon
+        model.icon = showsApp ? app.icon : nil
+        model.showsApp = showsApp
+        model.note = note
         model.entered = ""
         model.isVerifyingPIN = false
         model.pinLength = pinLength

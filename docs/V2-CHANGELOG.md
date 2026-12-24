@@ -11,8 +11,8 @@ user-facing summary at release.
 | --- | --- | --- |
 | 1–3 | Simpler locking: one leave rule, an away time, no per-app options | Done |
 | 4 | Lock All shortcut | Done |
-| 7 | Menu bar: lock unlocked apps one by one | In progress |
-| 8 | Lock card look | Planned |
+| 7 | Menu bar: lock unlocked apps one by one | Done |
+| 8 | Lock card: hide the app, add a message | Done |
 | 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password | Planned |
 | 10 | Export and import settings | Planned |
 
@@ -20,10 +20,49 @@ user-facing summary at release.
   They add more rules to reason about, which is what the simplification
   removes.
 
+- **Step 8 scope:** hiding the app and a message only. Accent colour, blur
+  strength and card position were dropped: they change looks, not what the
+  card does, and each is one more setting.
 - **Step 7 scope:** no new setting. Instead of choosing what the menu
   shows, the menu shows what's useful now: the unlocked apps.
 - **Step 4 scope:** only a Lock All shortcut. "Unlock all" would weaken the
   lock, and Pause no longer exists.
+
+---
+
+## Step 8: Lock card
+
+### For users
+
+- **Settings → Lock card** (new section):
+  - **Show the app's name and icon** (on by default). Off: the card says
+    "This app is locked" and shows Fortify's mark, so people nearby can't
+    see which app you tried to open.
+  - **Message**: shown on the card instead of "Unlock to open it", for
+    example "Ask Aadi before opening". Up to 60 characters, one line; empty
+    for none. A wrong-PIN message still takes its place while it shows.
+
+### How it works
+
+- **Text** ([LockCard.swift](../Sources/AppLock/Services/LockCard.swift)):
+  `cleaned(_:)` makes the message one trimmed line of at most 60 characters;
+  `title(appName:showsApp:)`.
+- **Store** ([LockStore.swift](../Sources/AppLock/Services/LockStore.swift)):
+  `cardShowsApp` (key `cardShowsApp`, default true) and `cardMessage` (key
+  `cardMessage`, stored as typed, cleaned when shown).
+- **Card** ([NotchPanelController.swift](../Sources/AppLock/Notch/NotchPanelController.swift),
+  [NotchLockView.swift](../Sources/AppLock/Notch/NotchLockView.swift)):
+  `present` takes `showsApp` and `note`; the model drops the icon when the
+  app is hidden.
+- **Settings** ([SettingsView.swift](../Sources/AppLock/Views/SettingsView.swift)):
+  the message field caps its length as you type and cleans it on Return.
+
+### Tests
+
+- New [LockCardTests.swift](../Tests/PresencePolicyTests/LockCardTests.swift)
+  (3 tests): trimming to one line, the length limit, and the title with the
+  app hidden. `Package.swift` adds `LockCard.swift` to the test target.
+- 74 tests pass; the app builds.
 
 ---
 

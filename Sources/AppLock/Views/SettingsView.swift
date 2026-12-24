@@ -50,6 +50,7 @@ struct SettingsView: View {
                         if !hasAccessibility { accessibilityWarning }
                         unlockingSection
                         lockingSection
+                        lockCardSection
                         generalSection
                         quitFooter
                     }
@@ -167,6 +168,36 @@ struct SettingsView: View {
                 )
             }
         }
+    }
+
+    private var lockCardSection: some View {
+        @Bindable var store = state.store
+        return section("Lock card") {
+            row(title: "Show the app's name and icon", subtitle: store.cardShowsApp
+                ? "The card says which app is locked."
+                : "The card says \u{201C}This app is locked\u{201D}, so people nearby can't see which app.") {
+                Toggle("Show the app's name and icon", isOn: $store.cardShowsApp)
+                    .labelsHidden()
+                    .toggleStyle(GreenToggleStyle())
+            }
+            divider
+            row(title: "Message", subtitle: "Shown on the card instead of \u{201C}Unlock to open it\u{201D}. Leave empty for none.") {
+                TextField(messageExample, text: $store.cardMessage)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+                    .onChange(of: store.cardMessage) { _, text in
+                        if text.count > LockCard.messageLimit {
+                            store.cardMessage = String(text.prefix(LockCard.messageLimit))
+                        }
+                    }
+                    .onSubmit { store.cardMessage = LockCard.cleaned(store.cardMessage) }
+            }
+        }
+    }
+
+    private var messageExample: String {
+        let name = state.userName.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Ask me before opening" : "Ask \(name) before opening"
     }
 
     private var generalSection: some View {

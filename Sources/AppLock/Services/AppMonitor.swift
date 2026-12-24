@@ -310,10 +310,13 @@ final class AppMonitor {
     private func present(_ app: NSRunningApplication, freshLaunch: Bool) {
         onWillPresentCard()
         let store = store
+        let note = LockCard.cleaned(store.cardMessage)
         notch.present(
             app: app,
             pinLength: store.pinLength,
             useTouchID: store.useTouchID,
+            showsApp: store.cardShowsApp,
+            note: note.isEmpty ? nil : note,
             verify: { await store.verify($0) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in

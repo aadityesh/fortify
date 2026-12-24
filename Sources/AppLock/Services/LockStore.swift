@@ -18,6 +18,8 @@ final class LockStore {
         static let pinLength = "pinLength"
         static let lockShortcut = "lockShortcut"
         static let lockAllShortcut = "lockAllShortcut"
+        static let cardShowsApp = "cardShowsApp"
+        static let cardMessage = "cardMessage"
         static let useTouchID = "useTouchID"
         static let relockWhenLeaving = "relockWhenLeaving"
         static let awayLockAfter = "awayLockAfter"
@@ -55,6 +57,17 @@ final class LockStore {
         didSet { defaults.set(awayLockAfter, forKey: Key.awayLockAfter) }
     }
 
+    /// The lock card names the app and shows its icon. Off: "This app is locked".
+    var cardShowsApp: Bool {
+        didSet { defaults.set(cardShowsApp, forKey: Key.cardShowsApp) }
+    }
+
+    /// Shown on the lock card instead of "Unlock to open it". Empty: none.
+    /// Stored as typed; `LockCard.cleaned` makes it one line when shown.
+    var cardMessage: String {
+        didSet { defaults.set(cardMessage, forKey: Key.cardMessage) }
+    }
+
     /// Locks the unlocked app in front from anywhere. nil: off.
     var lockShortcut: KeyCombo? {
         didSet {
@@ -89,6 +102,8 @@ final class LockStore {
         useTouchID = defaults.object(forKey: Key.useTouchID) as? Bool ?? true
         relockWhenLeaving = defaults.object(forKey: Key.relockWhenLeaving) as? Bool ?? true
         awayLockAfter = max(0, defaults.object(forKey: Key.awayLockAfter) as? TimeInterval ?? AwayLock.standard)
+        cardShowsApp = defaults.object(forKey: Key.cardShowsApp) as? Bool ?? true
+        cardMessage = defaults.string(forKey: Key.cardMessage) ?? ""
         defaults.removeObject(forKey: Key.obsoleteLockRules)
         // Never set: the default. Turned off: stored as JSON null.
         lockShortcut = Self.shortcut(defaults.data(forKey: Key.lockShortcut), default: .lockAppDefault)

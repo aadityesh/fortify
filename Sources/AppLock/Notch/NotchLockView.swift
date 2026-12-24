@@ -52,13 +52,15 @@ struct NotchLockView: View {
                         .resizable()
                         .interpolation(.high)
                         .frame(width: 38, height: 38)
+                } else if !model.showsApp {
+                    BrandMark(size: 38)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
-                    Text(model.message ?? subtitle)
+                    Text(model.message ?? (model.mode == .unlock ? model.note : nil) ?? subtitle)
                         .font(.system(size: 12))
                         .foregroundStyle(model.message != nil ? Palette.danger : Palette.textSecondary)
                         .lineLimit(1)
@@ -151,7 +153,7 @@ struct NotchLockView: View {
 
     private var title: String {
         switch model.mode {
-        case .unlock, .confirmingOwner: "\(model.appName) is locked"
+        case .unlock, .confirmingOwner: LockCard.title(appName: model.appName, showsApp: model.showsApp)
         case .newPIN, .confirmNewPIN: "Choose a new PIN"
         }
     }
