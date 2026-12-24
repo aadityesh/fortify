@@ -151,20 +151,43 @@ struct PinCreationFlow: View {
 
     private enum Step { case create, confirm }
 
-    private enum PinLength: Int, CaseIterable {
-        case four = 4, six = 6
-        var label: String { "\(rawValue) digits" }
+    private enum Kind: CaseIterable {
+        case four, six, passcode
+
+        var label: String {
+            switch self {
+            case .four: "4 digits"
+            case .six: "6 digits"
+            case .passcode: "Letters & numbers"
+            }
+        }
+
+        /// The most characters it takes; a passcode may be shorter.
+        var length: Int {
+            switch self {
+            case .four: 4
+            case .six: 6
+            case .passcode: Passcode.maxLength
+            }
+        }
     }
 
     @State private var step = Step.create
-    @State private var length = PinLength.four
+    @State private var kind = Kind.four
     @State private var pin = ""
     @State private var first = ""
     @State private var error: String?
     @State private var attempts = 0
 
-    private var currentLength: Int { step == .create ? length.rawValue : first.count }
-    private var canContinue: Bool { pin.count == currentLength }
+    private var currentLength: Int { step == .create ? kind.length : first.count }
+    /// Choosing a passcode: any length from 6 to 12, finished with Return.
+    private var choosingPasscode: Bool { step == .create && kind == .passcode }
+    private var typesLetters: Bool { choosingPasscode || Passcode.hasLetters(first) }
+    private var canContinue: Bool { canSubmit(pin) }
+
+    private func canSubmit(_ value: String) -> Bool {
+        choosingPasscode ? Passcode.isValid(value) : value.count == currentLength
+    }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -176,7 +199,9 @@ struct PinCreationFlow: View {
             VStack(spacing: 8) {
                 Text(step == .create ? createTitle : "Confirm your PIN")
                     .font(Typo.display(34))
-                Text(step == .create ? createSubtitle : "Type the same \(first.count) digits again.")
+                Text(step == .create ? createSubtitle
+                     : typesLetters ? "Type the same letters and numbers again."
+                     : "Type the same \(first.count) digits again.")
                     .font(Typo.body)
                     .foregroundStyle(Palette.textSecondary)
                     .multilineTextAlignment(.center)
@@ -184,15 +209,16 @@ struct PinCreationFlow: View {
             }
 
             if step == .create {
-                SegmentedPills(options: PinLength.allCases, selection: $length, title: \.label)
+                SegmentedPills(options: Kind.allCases, selection: $kind, title: \.label)
             }
 
-            PinEntryField(pin: $pin, length: currentLength, attempts: attempts, onSubmit: submit)
+            PinEntryField(pin: $pin, length: currentLength, attempts: attempts,
+                          letters: typesLetters, growing: choosingPasscode, onSubmit: submit)
                 .id("\(step)-\(currentLength)")
 
-            Text(error ?? " ")
+            Text(error ?? (choosingPasscode ? "6 to 12 letters and numbers. Capitals don't matter." : " "))
                 .font(Typo.caption)
-                .foregroundStyle(Palette.danger)
+                .foregroundStyle(error == nil ? Palette.textSecondary : Palette.danger)
 
             Button("Continue") { submit(pin) }
                 .buttonStyle(PillButtonStyle())
@@ -224,14 +250,14 @@ struct PinCreationFlow: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: step)
-        .onChange(of: length) {
+        .onChange(of: kind) {
             pin = ""
             error = nil
         }
     }
 
     private func submit(_ value: String) {
-        guard value.count == currentLength else { return }
+        guard canSubmit(value) else { return }
         switch step {
         case .create:
             first = value

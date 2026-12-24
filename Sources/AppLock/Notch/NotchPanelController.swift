@@ -80,6 +80,8 @@ final class NotchModel {
     var entered = ""
     var isVerifyingPIN = false
     var pinLength = 4
+    /// The PIN is letters and numbers, so letter keys are typed too.
+    var pinHasLetters = false
     var attempts = 0
     var message: String?
     var biometricsAvailable = false
@@ -164,6 +166,7 @@ final class NotchPanelController {
     func present(
         app: NSRunningApplication,
         pinLength: Int,
+        pinHasLetters: Bool = false,
         useTouchID: Bool,
         showsApp: Bool = true,
         note: String? = nil,
@@ -204,6 +207,7 @@ final class NotchPanelController {
         model.entered = ""
         model.isVerifyingPIN = false
         model.pinLength = pinLength
+        model.pinHasLetters = pinHasLetters
         model.message = nil
         model.focusHint = nil
         // One coreauthd round trip before the card shows, not two.
@@ -677,9 +681,9 @@ final class NotchPanelController {
             Task { await submit() }
         default:
             guard let chars = characters, chars.count == 1,
-                  let ch = chars.first, ch.isASCII, ch.isNumber,
+                  let ch = chars.first, Passcode.accepts(ch, letters: model.pinHasLetters),
                   model.entered.count < model.pinLength else { return }
-            model.entered.append(ch)
+            model.entered.append(contentsOf: Passcode.normalized(String(ch)))
             model.message = nil
             if model.entered.count == model.pinLength {
                 // Let the last dot fill in before checking.

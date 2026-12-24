@@ -28,7 +28,8 @@ struct UnlockView: View {
                     .foregroundStyle(Palette.textSecondary)
             }
 
-            PinEntryField(pin: $pin, length: state.store.pinLength, attempts: attempts, onSubmit: submit)
+            PinEntryField(pin: $pin, length: state.store.pinLength, attempts: attempts,
+                          letters: state.store.pinHasLetters, onSubmit: submit)
                 .disabled(isVerifyingPIN)
 
             if touchIDAvailable {
@@ -165,7 +166,7 @@ struct UnlockView: View {
         guard !isVerifyingPIN else { return }
         isVerifyingPIN = true
         Task {
-            let result = await state.store.verify(value)
+            let result = await state.store.verify(value, app: "Fortify")
             switch result {
             case .accepted:
                 state.didAuthenticate()

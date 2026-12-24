@@ -16,6 +16,8 @@ final class LockStore {
         static let pinHash = "pinHash"
         static let pinSalt = "pinSalt"
         static let pinLength = "pinLength"
+        static let pinHasLetters = "pinHasLetters"
+        static let failedUnlocks = "failedUnlocks"
         static let lockShortcut = "lockShortcut"
         static let lockAllShortcut = "lockAllShortcut"
         static let cardShowsApp = "cardShowsApp"
@@ -35,6 +37,10 @@ final class LockStore {
     private(set) var lockOrder: [String]
     private(set) var hasPIN: Bool
     private(set) var pinLength: Int
+    /// The PIN is letters and numbers: the lock card takes letters too.
+    private(set) var pinHasLetters: Bool
+    /// Wrong PINs, newest first (see `FailedUnlock`).
+    private(set) var failedUnlocks: [FailedUnlock]
 
     /// Offer Touch ID on the lock card. The PIN always works too.
     var useTouchID: Bool {
@@ -99,6 +105,9 @@ final class LockStore {
         lockedIDs = Set(order)
         hasPIN = defaults.string(forKey: Key.pinHash) != nil
         pinLength = max(4, defaults.integer(forKey: Key.pinLength))
+        pinHasLetters = defaults.bool(forKey: Key.pinHasLetters)
+        failedUnlocks = defaults.data(forKey: Key.failedUnlocks)
+            .flatMap { try? JSONDecoder().decode([FailedUnlock].self, from: $0) } ?? []
         useTouchID = defaults.object(forKey: Key.useTouchID) as? Bool ?? true
         relockWhenLeaving = defaults.object(forKey: Key.relockWhenLeaving) as? Bool ?? true
         awayLockAfter = max(0, defaults.object(forKey: Key.awayLockAfter) as? TimeInterval ?? AwayLock.standard)
@@ -133,21 +142,26 @@ final class LockStore {
     // MARK: PIN
 
     func setPIN(_ pin: String) {
+        let pin = Passcode.normalized(pin)
         defaults.set(PinHasher.make(pin), forKey: Key.pinHash)
         defaults.removeObject(forKey: Key.pinSalt)
         defaults.set(pin.count, forKey: Key.pinLength)
+        defaults.set(Passcode.hasLetters(pin), forKey: Key.pinHasLetters)
         hasPIN = true
         pinLength = pin.count
+        pinHasLetters = Passcode.hasLetters(pin)
         pinThrottle.reset()
     }
 
-    func verify(_ pin: String) async -> PINVerification {
+    /// Checks a typed PIN. `app` names where it was typed, for the attempt log.
+    func verify(_ pin: String, app: String) async -> PINVerification {
+        let pin = Passcode.normalized(pin)
         let now = ProcessInfo.processInfo.systemUptime
         let remaining = pinThrottle.remainingDelay(at: now)
         if remaining > 0 { return .lockedOut(seconds: Int(ceil(remaining))) }
 
         guard let stored = defaults.string(forKey: Key.pinHash) else {
-            return recordWrongPIN(at: now)
+            return recordWrongPIN(at: now, app: app)
         }
         let salt = defaults.string(forKey: Key.pinSalt).flatMap { Data(base64Encoded: $0) }
         let result = await Task.detached(priority: .userInitiated) {
@@ -162,7 +176,7 @@ final class LockStore {
             return (true, PinHasher.make(pin))
         }.value
 
-        guard result.0 else { return recordWrongPIN(at: now) }
+        guard result.0 else { return recordWrongPIN(at: now, app: app) }
         if let upgradedHash = result.1 {
             defaults.set(upgradedHash, forKey: Key.pinHash)
             defaults.removeObject(forKey: Key.pinSalt)
@@ -171,8 +185,20 @@ final class LockStore {
         return .accepted
     }
 
-    private func recordWrongPIN(at uptime: TimeInterval) -> PINVerification {
+    private func recordWrongPIN(at uptime: TimeInterval, app: String) -> PINVerification {
+        failedUnlocks = FailedUnlock.adding(FailedUnlock(date: Date(), app: app), to: failedUnlocks)
+        saveFailedUnlocks()
+        lockLog.notice("Wrong PIN for \(app, privacy: .public)")
         guard let delay = pinThrottle.recordFailure(at: uptime) else { return .rejected }
         return .lockedOut(seconds: Int(delay))
+    }
+
+    func clearFailedUnlocks() {
+        failedUnlocks = []
+        saveFailedUnlocks()
+    }
+
+    private func saveFailedUnlocks() {
+        defaults.set(try? JSONEncoder().encode(failedUnlocks), forKey: Key.failedUnlocks)
     }
 }

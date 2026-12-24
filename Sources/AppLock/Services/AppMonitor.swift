@@ -311,13 +311,15 @@ final class AppMonitor {
         onWillPresentCard()
         let store = store
         let note = LockCard.cleaned(store.cardMessage)
+        let name = app.localizedName ?? app.bundleIdentifier ?? "An app"
         notch.present(
             app: app,
             pinLength: store.pinLength,
+            pinHasLetters: store.pinHasLetters,
             useTouchID: store.useTouchID,
             showsApp: store.cardShowsApp,
             note: note.isEmpty ? nil : note,
-            verify: { await store.verify($0) },
+            verify: { await store.verify($0, app: name) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in
                 guard let self else { return }

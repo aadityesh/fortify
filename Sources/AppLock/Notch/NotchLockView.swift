@@ -162,7 +162,9 @@ struct NotchLockView: View {
         switch model.mode {
         case .unlock: "Unlock to open it"
         case .confirmingOwner: "Confirm with your Mac password"
-        case .newPIN: "Type a new \(model.pinLength)-digit PIN"
+        case .newPIN: model.pinHasLetters
+            ? "Type \(model.pinLength) new letters and numbers"
+            : "Type a new \(model.pinLength)-digit PIN"
         case .confirmNewPIN: "Type the new PIN again"
         }
     }

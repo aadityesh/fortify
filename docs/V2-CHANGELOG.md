@@ -13,13 +13,19 @@ user-facing summary at release.
 | 4 | Lock All shortcut | Done |
 | 7 | Menu bar: lock unlocked apps one by one | Done |
 | 8 | Lock card: hide the app, add a message | Done |
-| 9 | Security: passcodes, attempt limits, attempt log, unlock with the Mac password | Planned |
+| 9 | Security: letters-and-numbers passcode, wrong PIN log | Done |
 | 10 | Export and import settings | Planned |
 
 - **Dropped:** step 5 (lock profiles) and step 6 (schedules and conditions).
   They add more rules to reason about, which is what the simplification
   removes.
 
+- **Step 9 scope:** two of the four planned parts were already in 1.0, so
+  only the passcode and the log were built:
+  - **Attempt limit:** after 5 wrong PINs in a row, unlocking pauses for 2
+    seconds, doubling up to 60 (`PINAttemptThrottle`). Unchanged.
+  - **Mac password:** "Forgot PIN?" confirms your Mac password, then you
+    choose a new PIN. Unchanged.
 - **Step 8 scope:** hiding the app and a message only. Accent colour, blur
   strength and card position were dropped: they change looks, not what the
   card does, and each is one more setting.
@@ -27,6 +33,49 @@ user-facing summary at release.
   shows, the menu shows what's useful now: the unlocked apps.
 - **Step 4 scope:** only a Lock All shortcut. "Unlock all" would weaken the
   lock, and Pause no longer exists.
+
+---
+
+## Step 9: Passcode and wrong PIN log
+
+### For users
+
+- **Letters and numbers:** when you create or change your PIN, a third
+  choice sits next to 4 and 6 digits. It takes 6 to 12 letters and numbers;
+  capitals don't matter, so Caps Lock can't lock you out. Type it on the lock
+  card the same way as a PIN: it checks once the last character is typed.
+- **Settings → Unlocking → Wrong PIN attempts:** each wrong PIN, on the lock
+  card or in Fortify's window, with the app and the time. It keeps the last
+  20, newest first; **Clear** empties it.
+- Your current PIN keeps working. Settings now says "4 digits" or
+  "9 letters and numbers".
+
+### How it works
+
+- **Rules** ([Passcode.swift](../Sources/AppLock/Services/Passcode.swift)):
+  which keys a PIN takes, lowercasing before hashing and checking (digits
+  are unchanged, so existing hashes still match), and the 6–12 length.
+- **Log** ([FailedUnlock.swift](../Sources/AppLock/Services/FailedUnlock.swift)):
+  date and app name, newest first, at most 20.
+- **Store** ([LockStore.swift](../Sources/AppLock/Services/LockStore.swift)):
+  `pinHasLetters` (key `pinHasLetters`, set from the PIN chosen) and
+  `failedUnlocks` (key `failedUnlocks`, JSON). `verify(_:app:)` records each
+  wrong PIN and logs "Wrong PIN for <app>". Attempts made during the pause
+  aren't checked, so they aren't recorded.
+- **Typing** ([Components.swift](../Sources/AppLock/Views/Components.swift),
+  [NotchPanelController.swift](../Sources/AppLock/Notch/NotchPanelController.swift)):
+  letter keys are taken only when the PIN has letters. While choosing a
+  passcode the dots grow as you type; Return or Continue finishes it.
+- **Choosing** ([SetupPinView.swift](../Sources/AppLock/Views/SetupPinView.swift)):
+  the shared PIN flow (onboarding, Change PIN, Forgot PIN) has the third
+  choice. Forgot PIN on the lock card keeps the current length and kind.
+
+### Tests
+
+- New [PasscodeTests.swift](../Tests/PresencePolicyTests/PasscodeTests.swift)
+  (7 tests): allowed keys, capitals, length, the summary, and the log's
+  order, cap and JSON. `Package.swift` adds both files to the test target.
+- 88 tests pass; the app builds.
 
 ---
 

@@ -35,7 +35,7 @@ struct SettingsView: View {
             if changingPIN {
                 PinCreationFlow(
                     createTitle: "New PIN",
-                    createSubtitle: "Choose a 4 or 6 digit PIN.",
+                    createSubtitle: "Choose 4 or 6 digits, or letters and numbers.",
                     onComplete: { pin in
                         state.store.setPIN(pin)
                         pinChanged = true
@@ -106,12 +106,53 @@ struct SettingsView: View {
                     .opacity(touchID.isSupported ? 1 : 0.4)
             }
             divider
-            row(title: "PIN", subtitle: pinChanged ? "PIN updated." : "\(store.pinLength) digits.") {
+            row(title: "PIN", subtitle: pinChanged ? "PIN updated."
+                : Passcode.summary(length: store.pinLength, letters: store.pinHasLetters) + ".") {
                 Button("Change PIN") { changingPIN = true }
                     .buttonStyle(OutlineButtonStyle())
                     .font(Typo.bodyMedium)
             }
+            divider
+            row(title: "Wrong PIN attempts", subtitle: attemptsSubtitle(store.failedUnlocks.count)) {
+                if !store.failedUnlocks.isEmpty {
+                    Button("Clear") { store.clearFailedUnlocks() }
+                        .buttonStyle(OutlineButtonStyle())
+                        .font(Typo.bodyMedium)
+                }
+            }
+            if !store.failedUnlocks.isEmpty {
+                attemptList(store.failedUnlocks)
+            }
         }
+    }
+
+    private func attemptsSubtitle(_ count: Int) -> String {
+        switch count {
+        case 0: "None. A wrong PIN typed on the lock card or here shows up here."
+        case 1: "1 recently. After 5 in a row, unlocking pauses."
+        default: "\(count) recently. After 5 in a row, unlocking pauses."
+        }
+    }
+
+    /// Newest first: where the PIN was typed, and when.
+    private func attemptList(_ attempts: [FailedUnlock]) -> some View {
+        VStack(spacing: 6) {
+            ForEach(attempts) { attempt in
+                HStack {
+                    Text(attempt.app)
+                        .lineLimit(1)
+                    Spacer(minLength: 12)
+                    Text(attempt.date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                        .foregroundStyle(Palette.textSecondary)
+                        .monospacedDigit()
+                }
+                .font(Typo.caption)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Wrong PIN attempts")
     }
 
     private var lockingSection: some View {

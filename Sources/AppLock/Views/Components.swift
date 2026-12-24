@@ -271,14 +271,19 @@ struct PinEntryField: View {
     @Binding var pin: String
     let length: Int
     var attempts: Int = 0
-    /// Called when the PIN reaches `length` digits, or on Return.
+    /// Letter keys are typed too (a letters-and-numbers PIN).
+    var letters = false
+    /// Choosing a passcode: show the dots typed so far (at least the minimum),
+    /// not `length` empty ones.
+    var growing = false
+    /// Called when the PIN reaches `length` characters, or on Return.
     let onSubmit: (String) -> Void
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        PinDots(length: length, filled: pin.count)
+        PinDots(length: growing ? min(length, max(Passcode.minLength, pin.count)) : length, filled: pin.count)
             .padding(.vertical, 10)
             .padding(.horizontal, 16)
             .contentShape(Rectangle())
@@ -297,8 +302,8 @@ struct PinEntryField: View {
                     return .handled
                 }
                 guard press.characters.count == 1, let ch = press.characters.first,
-                      ch.isASCII, ch.isNumber else { return .ignored }
-                if pin.count < length { pin.append(ch) }
+                      Passcode.accepts(ch, letters: letters) else { return .ignored }
+                if pin.count < length { pin.append(contentsOf: Passcode.normalized(String(ch))) }
                 return .handled
             }
             // Submit from the view update (not a delayed callback) so the
