@@ -3,7 +3,9 @@
   "name": "fortify-telemetry",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  // Served only at telemetry.getfortify.app; the workers.dev address is off.
+  "workers_dev": false,
+  "routes": [{ "pattern": "telemetry.getfortify.app", "custom_domain": true }],
   // No request logs: the Worker keeps nothing about a request beyond the report itself.
   "observability": { "enabled": false },
   // Daily: delete reports older than 400 days.
@@ -12,8 +14,7 @@
     {
       "binding": "DB",
       "database_name": "fortify-telemetry",
-      // Replace with the id printed by `npx wrangler d1 create fortify-telemetry`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "8be21870-af8b-4413-bdb5-00f2a8bc8bf9",
       "migrations_dir": "migrations"
     }
   ],

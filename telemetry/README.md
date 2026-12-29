@@ -19,13 +19,16 @@ npm install
 npx wrangler login
 npx wrangler d1 create fortify-telemetry      # put the printed database_id in wrangler.jsonc
 npm run db:migrate                             # creates the reports table
-npm run deploy                                 # prints https://fortify-telemetry.<you>.workers.dev
+npm run deploy                                 # serves https://telemetry.getfortify.app
 ```
 
-Then set `Telemetry.productionEndpoint` in
-[Telemetry.swift](../Sources/AppLock/Services/Telemetry.swift) to
-`https://fortify-telemetry.<you>.workers.dev/v1/report`. Release builds send
-nothing until it's set.
+The Worker is served only at `telemetry.getfortify.app` (a custom domain on
+the getfortify.app zone; see `routes` in wrangler.jsonc). The workers.dev
+address is off.
+
+The app sends to `Telemetry.productionEndpoint` in
+[Telemetry.swift](../Sources/AppLock/Services/Telemetry.swift):
+`https://telemetry.getfortify.app/v1/report`.
 
 ## Try it locally
 

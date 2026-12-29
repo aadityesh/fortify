@@ -20,7 +20,7 @@ final class Telemetry {
     /// Where reports go: the Worker in telemetry/. nil sends nothing.
     /// Debug builds use FORTIFY_TELEMETRY_URL instead (e.g. `wrangler dev`),
     /// and only log the report when it isn't set.
-    static let productionEndpoint: URL? = nil
+    static let productionEndpoint: URL? = URL(string: "https://telemetry.getfortify.app/v1/report")
 
     /// Things worth counting. The raw value is the name sent to the server.
     enum Counter: String, CaseIterable {
