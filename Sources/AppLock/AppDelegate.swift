@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         monitor.onWillPresentCard = { [weak self] in self?.closeWindowOnOtherSpace() }
         monitor.start()
         self.monitor = monitor
+        state.onPreviewLockCard = { [weak monitor] in monitor?.previewCard() }
         Telemetry.shared.start(state: state)
         Updater.shared.start(state: state)
         // An update chosen while Fortify is locked waits for Touch ID or the PIN.

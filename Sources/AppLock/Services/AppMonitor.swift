@@ -322,6 +322,36 @@ final class AppMonitor {
         present(app, freshLaunch: freshLaunch)
     }
 
+    /// Settings → Lock Card → Preview: the real card, in the notch, as it
+    /// opens over a locked app, with today's settings and a sample app. Nothing
+    /// is locked or shielded: esc, or any PIN, puts it away. A real card is
+    /// never replaced by a preview, but replaces one.
+    func previewCard() {
+        guard !notch.isPresenting else { return }
+        let store = store
+        let note = LockCard.cleaned(store.cardMessage)
+        let sample = "/System/Applications/Calendar.app"
+        notch.present(
+            app: .current,
+            appName: "Calendar",
+            appIcon: NSWorkspace.shared.icon(forFile: sample),
+            pinLength: store.pinLength,
+            pinHasLetters: store.pinHasLetters,
+            useTouchID: store.useTouchID,
+            showsApp: store.cardShowsApp,
+            note: note.isEmpty ? nil : note,
+            background: store.cardBackground,
+            backgroundImage: store.cardBackgroundImage,
+            cardSize: store.cardSize,
+            isPreview: true,
+            // Any PIN closes it: nothing is checked, so it can't be used to guess the PIN.
+            verify: { _ in .accepted },
+            setPIN: { store.setPIN($0) },
+            completion: { _ in },
+            dismissed: { _ in }
+        )
+    }
+
     private func present(_ app: NSRunningApplication, freshLaunch: Bool) {
         onWillPresentCard()
         let store = store

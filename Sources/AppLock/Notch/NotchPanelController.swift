@@ -180,6 +180,8 @@ final class NotchPanelController {
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
 
     private(set) var currentApp: NSRunningApplication?
+    /// Settings → Lock Card → Preview: unlocks aren't counted.
+    private var isPreview = false
     var isPresenting: Bool { currentApp != nil }
 
     init() {
@@ -193,6 +195,9 @@ final class NotchPanelController {
     /// Shows the card for `app`. If a card for another app is up, this one replaces it.
     func present(
         app: NSRunningApplication,
+        // A preview shows a sample app instead of `app` (Fortify itself).
+        appName: String? = nil,
+        appIcon: NSImage? = nil,
         pinLength: Int,
         pinHasLetters: Bool = false,
         useTouchID: Bool,
@@ -204,12 +209,13 @@ final class NotchPanelController {
         imageDim: Double = LockStore.savedCardImageDim,
         textStyle: LockCard.TextStyle = LockStore.savedCardTextStyle,
         cardSize: LockCard.CardSize = LockStore.savedCardSize,
+        isPreview: Bool = false,
         verify: @escaping (String) async -> PINVerification,
         setPIN: @escaping (String) -> Void,
         completion: @escaping (NotchResult) -> Void,
         dismissed: @escaping (NotchResult) -> Void
     ) {
-        Telemetry.shared.count(.lockCardShown)
+        if !isPreview { Telemetry.shared.count(.lockCardShown) }
         let replacing = currentApp != nil
         if replacing {
             let previous = self.completion
@@ -235,8 +241,8 @@ final class NotchPanelController {
 
         let screen = targetScreen()
         let geometry = NotchGeometry(screen: screen, size: cardSize)
-        model.appName = app.localizedName ?? "This app"
-        model.icon = showsApp ? app.icon : nil
+        model.appName = appName ?? app.localizedName ?? "This app"
+        model.icon = showsApp ? appIcon ?? app.icon : nil
         model.showsApp = showsApp
         model.note = note
         model.background = background
@@ -260,7 +266,8 @@ final class NotchPanelController {
         model.cardScale = cardSize.scale
         model.visible = true
 
-        lockLog.notice("Notch presenting for \(app.bundleIdentifier ?? "?", privacy: .public); active=\(NSApp.isActive) reuse=\(reuseWindow) touchID=\(self.model.biometricsAvailable) screen=\(screen.localizedName, privacy: .public)")
+        self.isPreview = isPreview
+        lockLog.notice("Notch presenting\(isPreview ? " a preview" : "", privacy: .public) for \(app.bundleIdentifier ?? "?", privacy: .public); active=\(NSApp.isActive) reuse=\(reuseWindow) touchID=\(self.model.biometricsAvailable) screen=\(screen.localizedName, privacy: .public)")
 
         presentedAt = Date()
         reportedVisible = false
@@ -579,7 +586,7 @@ final class NotchPanelController {
             guard let self, self.generation == generation, self.currentApp != nil, !self.isDismissing else { return }
             switch result {
             case .success:
-                Telemetry.shared.count(.unlockCardTouchID)
+                if !self.isPreview { Telemetry.shared.count(.unlockCardTouchID) }
                 self.dismiss(result: .unlocked)
             case .noMatch, .failed:
                 Telemetry.shared.count(.touchIDFailed)
@@ -661,7 +668,7 @@ final class NotchPanelController {
         model.isVerifyingPIN = false
         switch result {
         case .accepted:
-            Telemetry.shared.count(.unlockCardPIN)
+            if !isPreview { Telemetry.shared.count(.unlockCardPIN) }
             dismiss(result: .unlocked)
         case .rejected:
             model.entered = ""

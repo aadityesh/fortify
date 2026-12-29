@@ -34,6 +34,8 @@ final class AppState {
         }
     }
     @ObservationIgnored var onMenuBarIconChange: ((Bool) -> Void)?
+    /// Settings → Lock Card → Preview: shows the real card in the notch.
+    @ObservationIgnored var onPreviewLockCard: (() -> Void)?
 
     /// System follows the Mac's light / dark setting; Light and Dark override it.
     var theme: ThemePreference {

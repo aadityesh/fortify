@@ -551,6 +551,18 @@ struct SettingsView: View {
                 return true
             }
             divider
+            row(title: "Preview", subtitle: "Shows the card in the notch, as it opens over a locked app. Press esc to close it.") {
+                Button {
+                    state.onPreviewLockCard?()
+                } label: {
+                    Label("Preview", systemImage: "play.fill")
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .font(Typo.bodyMedium)
+                .fixedSize()
+                .help("Show the lock card in the notch")
+            }
+            divider
             row(title: "Show the app's name and icon", subtitle: store.cardShowsApp
                 ? "The card says which app is locked."
                 : "The card says \u{201C}This app is locked\u{201D}, so people nearby can't see which app.") {
