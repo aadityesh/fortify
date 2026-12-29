@@ -86,6 +86,30 @@ enum LockCard {
     /// picture outside the card, as Settings does.
     static let cardAspect: CGFloat = 390.0 / 200.0
 
+    /// The expanded card, in points, on a screen whose notch is `notch`:
+    /// wide enough to reach well past the notch, tall enough for the PIN below it.
+    static func cardSize(notch: CGSize) -> CGSize {
+        CGSize(width: max(notch.width + 170, 390), height: notch.height + 168)
+    }
+
+    /// The smallest picture, in pixels, that fills a card `card` points big
+    /// sharply on a screen of `screenScale` (2 on Retina). Rounded up to tens.
+    static func recommendedPicturePixels(card: CGSize, screenScale: CGFloat) -> (width: Int, height: Int) {
+        func pixels(_ points: CGFloat) -> Int {
+            let value = Int((points * max(screenScale, 1)).rounded(.up))
+            return (value + 9) / 10 * 10
+        }
+        return (pixels(card.width), pixels(card.height))
+    }
+
+    /// True when a picture `pixels` big has to be enlarged by more than a
+    /// little to fill a card that wants `recommended` pixels, so it looks soft.
+    static func pictureIsSmall(pixels: CGSize, recommended: (width: Int, height: Int)) -> Bool {
+        guard pixels.width > 0, pixels.height > 0 else { return false }
+        let enlargement = max(CGFloat(recommended.width) / pixels.width, CGFloat(recommended.height) / pixels.height)
+        return enlargement > 1.1
+    }
+
     /// Below this WCAG contrast ratio (the minimum for large text) forced
     /// text is called out in Settings.
     static let minimumContrast = 3.0

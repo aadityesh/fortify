@@ -128,3 +128,33 @@ final class LockCardReadabilityTests: XCTestCase {
         XCTAssertFalse(cleaned.contains("\n"))
     }
 }
+
+final class LockCardPictureSizeTests: XCTestCase {
+    func testCardReachesPastTheNotch() {
+        // 14" MacBook Pro notch: the card's minimum width wins.
+        XCTAssertEqual(LockCard.cardSize(notch: CGSize(width: 185, height: 32)), CGSize(width: 390, height: 200))
+        // A wide notch: the card is 170 pt wider.
+        XCTAssertEqual(LockCard.cardSize(notch: CGSize(width: 300, height: 38)), CGSize(width: 470, height: 206))
+    }
+
+    func testRecommendedSizeIsTheCardInPixels() {
+        let card = LockCard.cardSize(notch: CGSize(width: 185, height: 32))
+        XCTAssertTrue(LockCard.recommendedPicturePixels(card: card, screenScale: 2) == (780, 400))
+        XCTAssertTrue(LockCard.recommendedPicturePixels(card: card, screenScale: 1) == (390, 200))
+        // Rounded up to tens, never below the card's own points.
+        XCTAssertTrue(LockCard.recommendedPicturePixels(card: CGSize(width: 391, height: 201), screenScale: 2) == (790, 410))
+        XCTAssertTrue(LockCard.recommendedPicturePixels(card: card, screenScale: 0) == (390, 200))
+    }
+
+    func testSmallPicturesAreCalledOut() {
+        let recommended = (width: 780, height: 400)
+        XCTAssertFalse(LockCard.pictureIsSmall(pixels: CGSize(width: 2400, height: 1600), recommended: recommended))
+        XCTAssertFalse(LockCard.pictureIsSmall(pixels: CGSize(width: 780, height: 400), recommended: recommended))
+        // A little short is fine.
+        XCTAssertFalse(LockCard.pictureIsSmall(pixels: CGSize(width: 720, height: 380), recommended: recommended))
+        XCTAssertTrue(LockCard.pictureIsSmall(pixels: CGSize(width: 400, height: 300), recommended: recommended))
+        // Tall but narrow: filling the card's width enlarges it.
+        XCTAssertTrue(LockCard.pictureIsSmall(pixels: CGSize(width: 500, height: 2000), recommended: recommended))
+        XCTAssertFalse(LockCard.pictureIsSmall(pixels: .zero, recommended: recommended))
+    }
+}

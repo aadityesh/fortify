@@ -586,9 +586,11 @@ struct SettingsView: View {
                 }
             }
             divider
+            let recommended = NotchGeometry.recommendedPicturePixels()
             row(title: "Picture", subtitle: pictureMessage ?? (store.cardBackgroundImage == nil
-                ? "Use your own picture, or drop one on the preview."
-                : "Darkened a little so the text stays readable.")) {
+                ? "Best at \(recommended.width) × \(recommended.height) pixels or larger. Choose one, or drop it on the preview."
+                : "Darkened a little so the text stays readable."),
+                warning: pictureIsSmall(recommended: recommended)) {
                 HStack(spacing: 8) {
                     if store.cardBackgroundImage != nil {
                         Button("Remove") {
@@ -599,7 +601,7 @@ struct SettingsView: View {
                         .font(Typo.bodyMedium)
                     }
                     Button(store.cardBackgroundImage == nil ? "Choose…" : "Change…") {
-                        chooseCardPicture(usePicture)
+                        chooseCardPicture(recommended: recommended, usePicture)
                     }
                     .buttonStyle(OutlineButtonStyle())
                     .font(Typo.bodyMedium)
@@ -752,6 +754,14 @@ struct SettingsView: View {
             : "Text color is set below."
         case .image: "Your picture."
         }
+    }
+
+    /// The chosen picture has fewer pixels than the card shows, so it looks soft.
+    private func pictureIsSmall(recommended: (width: Int, height: Int)) -> String? {
+        guard let image = state.store.cardBackgroundImage else { return nil }
+        let pixels = CardBackgroundImage.pixelSize(of: image)
+        guard LockCard.pictureIsSmall(pixels: pixels, recommended: recommended) else { return nil }
+        return "This picture is \(Int(pixels.width)) × \(Int(pixels.height)) pixels, so it may look soft. Use \(recommended.width) × \(recommended.height) or larger."
     }
 
     /// Forced Light or Dark text that can't be read on the chosen color or picture.

@@ -11,8 +11,9 @@ enum CardBackgroundImage {
         var errorDescription: String? { "That file isn't a picture Fortify can read." }
     }
 
-    /// Enough pixels to fill the card on a Retina screen, with room to crop.
-    private static let maxPixels = 1600
+    /// Enough pixels to fill the largest card on a Retina screen, even from
+    /// a tall photo that's cropped to the card's wide shape.
+    private static let maxPixels = 2400
 
     static var fileURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -44,6 +45,14 @@ enum CardBackgroundImage {
         guard CGImageDestinationFinalize(destination) else { throw ImportError.unreadable }
 
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    /// The picture's size in pixels (its points can differ, e.g. a 144 dpi file).
+    static func pixelSize(of image: NSImage) -> CGSize {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        return image.size
     }
 
     static func remove() {

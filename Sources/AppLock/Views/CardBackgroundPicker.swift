@@ -154,14 +154,15 @@ final class ColorPanelLink: NSObject {
     }
 }
 
-/// Asks for a picture with the standard open panel.
+/// Asks for a picture with the standard open panel, saying what size fills
+/// the card sharply on this Mac.
 @MainActor
-func chooseCardPicture(_ completion: @escaping (URL) -> Void) {
+func chooseCardPicture(recommended: (width: Int, height: Int), _ completion: @escaping (URL) -> Void) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.image]
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
-    panel.message = "Choose a picture for the lock card"
+    panel.message = "Choose a picture for the lock card. \(recommended.width) × \(recommended.height) pixels or larger looks sharp on this Mac."
     panel.prompt = "Use Picture"
     panel.begin { response in
         guard response == .OK, let url = panel.url else { return }

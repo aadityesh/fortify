@@ -47,11 +47,26 @@ struct NotchGeometry {
             notchSize = CGSize(width: 190, height: 30)
             hasNotch = false
         }
-        expandedSize = CGSize(width: max(notchSize.width + 170, 390), height: notchSize.height + 168)
+        expandedSize = LockCard.cardSize(notch: notchSize)
 
         let width = expandedSize.width + Self.margin.width * 2
         let height = expandedSize.height + Self.margin.height
         panelFrame = NSRect(x: frame.midX - width / 2, y: frame.maxY - height, width: width, height: height)
+    }
+
+    /// The picture size that fills the card sharply on every connected screen
+    /// (the card opens on the one with the mouse). Counted at Retina at least:
+    /// the built-in screen may be off (lid closed) when the picture is chosen.
+    @MainActor
+    static func recommendedPicturePixels() -> (width: Int, height: Int) {
+        let screens = NSScreen.screens.isEmpty ? [NSScreen.main].compactMap { $0 } : NSScreen.screens
+        let sizes = screens.map { screen in
+            LockCard.recommendedPicturePixels(
+                card: NotchGeometry(screen: screen).expandedSize,
+                screenScale: max(screen.backingScaleFactor, 2)
+            )
+        }
+        return (sizes.map(\.width).max() ?? 780, sizes.map(\.height).max() ?? 400)
     }
 }
 
