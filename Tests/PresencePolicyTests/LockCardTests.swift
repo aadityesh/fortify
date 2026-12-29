@@ -158,3 +158,50 @@ final class LockCardPictureSizeTests: XCTestCase {
         XCTAssertFalse(LockCard.pictureIsSmall(pixels: .zero, recommended: recommended))
     }
 }
+
+final class LockCardSizeTests: XCTestCase {
+    private let notch = CGSize(width: 185, height: 32)
+
+    func testDefaultIsTodaysCard() {
+        XCTAssertEqual(LockCard.cardSize(notch: notch, size: .standard), LockCard.cardSize(notch: notch))
+        XCTAssertEqual(LockCard.cardSize(notch: notch, size: .standard), CGSize(width: 390, height: 200))
+    }
+
+    func testSizesGrowInOrder() {
+        let widths = [LockCard.CardSize.small, .standard, .medium, .large].map { LockCard.cardSize(notch: notch, size: $0).width }
+        XCTAssertEqual(widths, widths.sorted())
+        XCTAssertEqual(Set(widths).count, 4)
+        XCTAssertEqual(LockCard.cardSize(notch: notch, size: .large), CGSize(width: 507, height: 250))
+        XCTAssertEqual(LockCard.cardSize(notch: notch, size: .small), CGSize(width: 332, height: 175))
+    }
+
+    func testContentAlwaysHasTheDefaultRoomOnceScaled() {
+        // The content is laid out at Default's size, then scaled: the room
+        // below the notch, divided by the scale, is the same for every size.
+        for size in LockCard.CardSize.allCases {
+            let card = LockCard.cardSize(notch: notch, size: size)
+            let room = (card.height - notch.height - 24 * size.scale) / size.scale
+            XCTAssertEqual(room, 144, accuracy: 1, "\(size)")
+        }
+    }
+
+    func testSmallStillClearsAWideNotch() {
+        let wide = CGSize(width: 330, height: 38)
+        XCTAssertGreaterThanOrEqual(LockCard.cardSize(notch: wide, size: .small).width, wide.width + 80)
+    }
+
+    func testSizeSurvivesStorage() {
+        for size in LockCard.CardSize.allCases {
+            XCTAssertEqual(LockCard.CardSize(rawValue: size.rawValue), size)
+        }
+        XCTAssertEqual(LockCard.CardSize.allCases.map(\.label), ["Default", "Small", "Medium", "Large"])
+        XCTAssertEqual(LockCard.CardSize.standard.rawValue, "default")
+    }
+
+    func testBiggerCardsWantBiggerPictures() {
+        let small = LockCard.recommendedPicturePixels(card: LockCard.cardSize(notch: notch, size: .small), screenScale: 2)
+        let large = LockCard.recommendedPicturePixels(card: LockCard.cardSize(notch: notch, size: .large), screenScale: 2)
+        XCTAssertTrue(small == (670, 350))
+        XCTAssertTrue(large == (1020, 500))
+    }
+}

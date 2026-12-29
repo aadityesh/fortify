@@ -31,12 +31,12 @@ struct NotchLockView: View {
                 }
 
             if model.expanded {
-                content
+                scaledContent
                     // A soft halo keeps small text apart from a busy picture.
                     .shadow(color: hasPicture ? scrimColor.opacity(0.35) : .clear, radius: 1.5)
-                    .padding(.top, model.notchSize.height + 6)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 18)
+                    .padding(.top, model.notchSize.height + 6 * scale)
+                    .padding(.horizontal, 22 * scale)
+                    .padding(.bottom, 18 * scale)
                     .transition(
                         .opacity
                             .combined(with: .scale(scale: 0.9, anchor: .top))
@@ -126,6 +126,23 @@ struct NotchLockView: View {
     // with any fill as the title does (a fixed grey vanished on pictures).
     private var secondaryInk: Color { Palette.textPrimary.opacity(0.72) }
     private var emptyDotInk: Color { Palette.textPrimary.opacity(0.24) }
+
+    /// Settings → Lock card → Size.
+    private var scale: CGFloat { max(model.cardScale, 0.5) }
+
+    /// The content laid out as on a Default card, then scaled to this one, so
+    /// text, dots and buttons all grow or shrink together.
+    private var scaledContent: some View {
+        let size = model.expandedSize
+        let area = CGSize(
+            width: max(size.width - 44 * scale, 0),
+            height: max(size.height - model.notchSize.height - 24 * scale, 0)
+        )
+        return content
+            .frame(width: area.width / scale, height: area.height / scale)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: area.width, height: area.height, alignment: .topLeading)
+    }
 
     private var content: some View {
         VStack(spacing: 0) {

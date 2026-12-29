@@ -542,7 +542,8 @@ struct SettingsView: View {
                 background: store.cardBackground,
                 image: store.cardBackgroundImage,
                 imageDim: store.cardImageDim,
-                textStyle: store.cardTextStyle
+                textStyle: store.cardTextStyle,
+                size: store.cardSize
             )
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = urls.first else { return false }
@@ -569,6 +570,15 @@ struct SettingsView: View {
                     }
                     .onSubmit { store.cardMessage = LockCard.cleaned(store.cardMessage) }
             }
+            divider
+            row(title: "Size", subtitle: cardSizeSubtitle(store.cardSize)) {
+                Picker("Size", selection: $store.cardSize.animation(.spring(response: 0.35, dampingFraction: 0.85))) {
+                    ForEach(LockCard.CardSize.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
         }
         group {
             row(title: "Background", subtitle: backgroundSubtitle(store.cardBackground)) {
@@ -586,7 +596,7 @@ struct SettingsView: View {
                 }
             }
             divider
-            let recommended = NotchGeometry.recommendedPicturePixels()
+            let recommended = NotchGeometry.recommendedPicturePixels(for: store.cardSize)
             row(title: "Picture", subtitle: pictureMessage ?? (store.cardBackgroundImage == nil
                 ? "Best at \(recommended.width) × \(recommended.height) pixels or larger. Choose one, or drop it on the preview."
                 : "Darkened a little so the text stays readable."),
@@ -734,6 +744,15 @@ struct SettingsView: View {
         case .auto: "Light or dark, whichever reads better."
         case .light: "Always light, for dark backgrounds."
         case .dark: "Always dark, for light backgrounds."
+        }
+    }
+
+    private func cardSizeSubtitle(_ size: LockCard.CardSize) -> String {
+        switch size {
+        case .standard: "How big the card grows out of the notch."
+        case .small: "A smaller card, for a quieter look."
+        case .medium: "A little bigger than Default."
+        case .large: "The biggest card, easiest to read."
         }
     }
 

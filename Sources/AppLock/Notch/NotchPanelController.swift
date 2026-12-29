@@ -36,7 +36,7 @@ struct NotchGeometry {
     /// Extra room around the card for the shake animation and drop shadow.
     private static let margin = CGSize(width: 40, height: 50)
 
-    init(screen: NSScreen) {
+    init(screen: NSScreen, size: LockCard.CardSize = .standard) {
         let frame = screen.frame
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea,
@@ -47,7 +47,7 @@ struct NotchGeometry {
             notchSize = CGSize(width: 190, height: 30)
             hasNotch = false
         }
-        expandedSize = LockCard.cardSize(notch: notchSize)
+        expandedSize = LockCard.cardSize(notch: notchSize, size: size)
 
         let width = expandedSize.width + Self.margin.width * 2
         let height = expandedSize.height + Self.margin.height
@@ -58,11 +58,11 @@ struct NotchGeometry {
     /// (the card opens on the one with the mouse). Counted at Retina at least:
     /// the built-in screen may be off (lid closed) when the picture is chosen.
     @MainActor
-    static func recommendedPicturePixels() -> (width: Int, height: Int) {
+    static func recommendedPicturePixels(for size: LockCard.CardSize) -> (width: Int, height: Int) {
         let screens = NSScreen.screens.isEmpty ? [NSScreen.main].compactMap { $0 } : NSScreen.screens
         let sizes = screens.map { screen in
             LockCard.recommendedPicturePixels(
-                card: NotchGeometry(screen: screen).expandedSize,
+                card: NotchGeometry(screen: screen, size: size).expandedSize,
                 screenScale: max(screen.backingScaleFactor, 2)
             )
         }
@@ -99,6 +99,8 @@ final class NotchModel {
     var imageDim = LockCard.defaultImageDim
     /// Light or dark text on a color or picture.
     var textStyle = LockCard.TextStyle.auto
+    /// The card's contents relative to Default (`LockCard.CardSize.scale`).
+    var cardScale: CGFloat = 1
     var entered = ""
     var isVerifyingPIN = false
     var pinLength = 4
@@ -201,6 +203,7 @@ final class NotchPanelController {
         // Read from the saved settings when the caller doesn't pass them.
         imageDim: Double = LockStore.savedCardImageDim,
         textStyle: LockCard.TextStyle = LockStore.savedCardTextStyle,
+        cardSize: LockCard.CardSize = LockStore.savedCardSize,
         verify: @escaping (String) async -> PINVerification,
         setPIN: @escaping (String) -> Void,
         completion: @escaping (NotchResult) -> Void,
@@ -231,7 +234,7 @@ final class NotchPanelController {
         model.mode = .unlock
 
         let screen = targetScreen()
-        let geometry = NotchGeometry(screen: screen)
+        let geometry = NotchGeometry(screen: screen, size: cardSize)
         model.appName = app.localizedName ?? "This app"
         model.icon = showsApp ? app.icon : nil
         model.showsApp = showsApp
@@ -254,6 +257,7 @@ final class NotchPanelController {
         model.notchSize = geometry.notchSize
         model.hasNotch = geometry.hasNotch
         model.expandedSize = geometry.expandedSize
+        model.cardScale = cardSize.scale
         model.visible = true
 
         lockLog.notice("Notch presenting for \(app.bundleIdentifier ?? "?", privacy: .public); active=\(NSApp.isActive) reuse=\(reuseWindow) touchID=\(self.model.biometricsAvailable) screen=\(screen.localizedName, privacy: .public)")

@@ -336,6 +336,7 @@ final class AppMonitor {
             note: note.isEmpty ? nil : note,
             background: store.cardBackground,
             backgroundImage: store.cardBackgroundImage,
+            cardSize: store.cardSize,
             verify: { await store.verify($0, app: name) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in

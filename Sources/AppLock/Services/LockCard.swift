@@ -86,10 +86,40 @@ enum LockCard {
     /// picture outside the card, as Settings does.
     static let cardAspect: CGFloat = 390.0 / 200.0
 
+    /// How big the card grows out of the notch. Everything on it scales together.
+    enum CardSize: String, CaseIterable, Codable {
+        case standard = "default"
+        case small
+        case medium
+        case large
+
+        var label: String {
+            switch self {
+            case .standard: "Default"
+            case .small: "Small"
+            case .medium: "Medium"
+            case .large: "Large"
+            }
+        }
+
+        /// The card and its contents, relative to Default.
+        var scale: CGFloat {
+            switch self {
+            case .standard: 1
+            case .small: 0.85
+            case .medium: 1.15
+            case .large: 1.3
+            }
+        }
+    }
+
     /// The expanded card, in points, on a screen whose notch is `notch`:
     /// wide enough to reach well past the notch, tall enough for the PIN below it.
-    static func cardSize(notch: CGSize) -> CGSize {
-        CGSize(width: max(notch.width + 170, 390), height: notch.height + 168)
+    /// The notch's own height isn't scaled: the content always starts just below it.
+    static func cardSize(notch: CGSize, size: CardSize = .standard) -> CGSize {
+        let scale = size.scale
+        let width = max(max(notch.width + 170, 390) * scale, notch.width + 80)
+        return CGSize(width: width.rounded(), height: (notch.height + 168 * scale).rounded())
     }
 
     /// The smallest picture, in pixels, that fills a card `card` points big

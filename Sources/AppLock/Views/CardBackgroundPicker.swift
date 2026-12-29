@@ -10,6 +10,7 @@ struct LockCardPreview: View {
     let image: NSImage?
     var imageDim = LockCard.defaultImageDim
     var textStyle = LockCard.TextStyle.auto
+    var size = LockCard.CardSize.standard
 
     @State private var model = NotchModel.preview(entered: "12")
 
@@ -35,6 +36,7 @@ struct LockCardPreview: View {
         .onChange(of: image.map(ObjectIdentifier.init)) { sync() }
         .onChange(of: imageDim) { sync() }
         .onChange(of: textStyle) { sync() }
+        .onChange(of: size) { sync() }
     }
 
     private func sync() {
@@ -45,6 +47,8 @@ struct LockCardPreview: View {
         model.backgroundImage = image
         model.imageDim = LockCard.clampedImageDim(imageDim)
         model.textStyle = textStyle
+        model.expandedSize = LockCard.cardSize(notch: model.notchSize, size: size)
+        model.cardScale = size.scale
     }
 }
 
