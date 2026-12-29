@@ -3,6 +3,18 @@
 All notable changes to Fortify: App Lock. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## 2.0.1 (2026-12-30)
+
+- **Card size.** Settings → Lock Card → Size: Default, Small, Medium or
+  Large. Text, dots and buttons grow or shrink together, and the card still
+  starts just below the notch.
+- **Preview.** Settings → Lock Card → Preview shows the real card in the
+  notch, with your settings and a sample app. Press esc to close it.
+- **Picture size.** Settings and the picture chooser say what size fills the
+  card sharply on your Mac (780 × 400 pixels for the Default card on a
+  MacBook), and warn when a picture is smaller. Pictures are now kept at up
+  to 2400 pixels, so tall photos stay sharp on a wide card.
+
 ## 1.0.1 (2026-10-31)
 
 - Setup asks for your name, and Fortify greets you with it on the unlock

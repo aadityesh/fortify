@@ -38,6 +38,44 @@ user-facing summary at release.
 
 ---
 
+## 2.0.1: Lock card size, preview and picture size
+
+### For users
+
+- **Size** (Settings → Lock Card): Default, Small (85%), Medium (115%) or
+  Large (130%). The whole card scales, contents included.
+- **Preview** (Settings → Lock Card): the real card opens in the notch with
+  the current settings and Calendar as a sample app. Esc or any PIN closes it.
+- **Picture:** the row says what size looks sharp ("Best at 780 × 400 pixels
+  or larger"), the open panel says the same, and a smaller picture gets an
+  amber warning with its size.
+
+### How it works
+
+- `LockCard.CardSize` holds the scale; `LockCard.cardSize(notch:size:)` gives
+  the card's points. The notch height isn't scaled, so the content always
+  starts just below the notch. Small never gets narrower than the notch + 80.
+- `NotchLockView` lays its content out at Default's size and applies
+  `scaleEffect`, so nothing inside needs its own sizes.
+- The recommended size is the card at the screen's scale, counted at 2× at
+  least (the built-in Retina screen may be off with the lid closed), the
+  largest over all screens, rounded up to tens. A picture is "small" when it
+  must be enlarged by more than 10% to fill the card.
+- The preview calls `NotchPanelController.present` with Fortify as the app,
+  a sample name and icon, and `verify` that accepts anything: nothing is
+  checked, so it can't be used to guess the PIN. It isn't counted in usage
+  reports. It never replaces a real card; a real card replaces it.
+- Saved as `cardSize` in UserDefaults ("default", "small", "medium", "large").
+
+### Tested
+
+- Unit tests: card sizes, content room at every size, picture size and the
+  small-picture check (118 tests).
+- Rendered Settings at Default, Small and Large, with and without a
+  400 × 300 picture; opened the real card at Default and Large on screen.
+
+---
+
 ## Step 12: Updates in the app, What's New, About
 
 ### For users

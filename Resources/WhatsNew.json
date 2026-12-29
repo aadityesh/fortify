@@ -1,36 +1,21 @@
 {
-  "version": "2.0.0",
-  "summary": "Simpler to set up, harder to get past, and more yours.",
+  "version": "2.0.1",
+  "summary": "More ways to make the lock card yours.",
   "features": [
     {
-      "symbol": "sidebar.left",
-      "title": "Settings, rebuilt",
-      "detail": "Pages on the left, settings on the right, laid out like System Settings."
+      "symbol": "arrow.up.left.and.arrow.down.right",
+      "title": "Card size",
+      "detail": "Make the lock card Small, Medium or Large in Settings → Lock Card. Everything on it grows or shrinks together."
     },
     {
-      "symbol": "rectangle.topthird.inset.filled",
-      "title": "Your lock card",
-      "detail": "Hide which app is locked, add a message, and pick a color or picture with text you can read."
+      "symbol": "play.rectangle",
+      "title": "Preview in the notch",
+      "detail": "See the real card where it opens, with your color or picture, before anyone else does."
     },
     {
-      "symbol": "character.textbox",
-      "title": "Stronger unlocking",
-      "detail": "Use letters and numbers instead of a PIN, and see every wrong PIN typed, with the app and the time."
-    },
-    {
-      "symbol": "lock.rotation",
-      "title": "Lock All, from anywhere",
-      "detail": "Press ⌃⇧⌘L, or lock apps one at a time from the menu bar."
-    },
-    {
-      "symbol": "timer",
-      "title": "Simpler locking",
-      "detail": "Two rules: lock when you leave an app, and lock when you're away."
-    },
-    {
-      "symbol": "arrow.down.circle",
-      "title": "Updates in the app",
-      "detail": "Fortify tells you when a new version is out and installs it in one click."
+      "symbol": "photo",
+      "title": "Pictures that look sharp",
+      "detail": "Settings says what picture size fills the card on your Mac, and tells you when a picture is too small."
     }
   ]
 }
