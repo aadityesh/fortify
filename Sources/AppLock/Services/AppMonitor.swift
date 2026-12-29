@@ -55,6 +55,7 @@ final class AppMonitor {
 
         lockGuard.lockedIDs = { [weak self] in self?.store.lockedIDs ?? [] }
         lockGuard.guardedIDs = { [weak self] in self?.mustStayHidden() ?? [] }
+        lockGuard.showsApp = { [weak self] in self?.store.cardShowsApp ?? true }
         lockGuard.onAttempt = { [weak self] app in self?.challenge(app, freshLaunch: false) }
         lockGuard.start()
 
@@ -64,6 +65,7 @@ final class AppMonitor {
         lockAllShortcut.onPress = { [weak self] in
             guard let self else { return }
             lockLog.notice("Lock All shortcut")
+            Telemetry.shared.count(.lockAllShortcut)
             self.relockAll()
             self.onLockAll()
         }
@@ -178,10 +180,7 @@ final class AppMonitor {
         guard !awayHandled else { return }
         awayHandled = true
         lockLog.notice("Away from the Mac for \(Int(idle))s: locking every app")
-        // Like the screen locking: hide them, no card until one is opened.
-        sessionUnlocked.removeAll()
-        presence.stopAll()
-        lockGuard.tick()
+        lockEveryUnlockedApp(because: "away from the Mac")
         onAway()
     }
 
@@ -195,10 +194,25 @@ final class AppMonitor {
 
     /// "Lock all apps now": every locked app hides and asks again next time it's opened.
     func relockAll() {
+        lockEveryUnlockedApp(because: "Lock All")
+    }
+
+    /// Lock All and the away lock. Like the screen locking: every unlocked app
+    /// hides and nothing asks for the PIN until one is opened again. The app
+    /// in front goes as with the lock shortcut (no card, the user is taken
+    /// back to the app before it); asking for it straight away would put a
+    /// card up that nobody asked for.
+    private func lockEveryUnlockedApp(because reason: String) {
+        let front = NSWorkspace.shared.frontmostApplication
+        for app in unlockedApps where app.processIdentifier != front?.processIdentifier {
+            relock(app, because: reason)
+        }
+        if let front, let id = front.bundleIdentifier, sessionUnlocked.contains(id), store.isLocked(id) {
+            lockInFront(front, because: reason)
+        }
         sessionUnlocked.removeAll()
         presence.stopAll()
         lockGuard.tick()
-        challengeFrontmost()
     }
 
     // MARK: - Lock shortcut
@@ -220,6 +234,7 @@ final class AppMonitor {
             return
         }
         lockInFront(app, because: "lock shortcut")
+        Telemetry.shared.count(.lockShortcut)
         notifier.appLocked(app)
     }
 
@@ -319,6 +334,8 @@ final class AppMonitor {
             useTouchID: store.useTouchID,
             showsApp: store.cardShowsApp,
             note: note.isEmpty ? nil : note,
+            background: store.cardBackground,
+            backgroundImage: store.cardBackgroundImage,
             verify: { await store.verify($0, app: name) },
             setPIN: { store.setPIN($0) },
             completion: { [weak self] result in

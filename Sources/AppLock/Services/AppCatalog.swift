@@ -88,3 +88,14 @@ final class AppCatalog {
         return byID.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
+
+#if DEBUG
+extension AppCatalog {
+    /// Screenshots show a chosen set of apps instead of everything installed.
+    func showForScreenshots(_ apps: [InstalledApp]) {
+        self.apps = apps
+        // Never rescan: that would bring back every installed app.
+        lastScan = .distantFuture
+    }
+}
+#endif

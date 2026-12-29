@@ -77,6 +77,13 @@ final class NotchModel {
     var showsApp = true
     /// The user's own message, instead of "Unlock to open it".
     var note: String?
+    /// What fills the card once expanded.
+    var background = LockCard.Background.standard
+    var backgroundImage: NSImage?
+    /// How much a picture background is darkened (`LockCard.imageDimRange`).
+    var imageDim = LockCard.defaultImageDim
+    /// Light or dark text on a color or picture.
+    var textStyle = LockCard.TextStyle.auto
     var entered = ""
     var isVerifyingPIN = false
     var pinLength = 4
@@ -136,6 +143,10 @@ final class NotchPanelController {
     private var focusRequestedAt = Date.distantPast
     private var reclaims = 0
     private var notKeySince: Date?
+    /// A key went to another app while the card was up. AppKit can report the
+    /// card as key while WindowServer sends the keyboard elsewhere (seen after
+    /// some activations); until a key reaches the card, the hint stays up.
+    private var keyMissedAt: Date?
 
     // Visibility
     private var notVisibleSince: Date?
@@ -170,11 +181,17 @@ final class NotchPanelController {
         useTouchID: Bool,
         showsApp: Bool = true,
         note: String? = nil,
+        background: LockCard.Background = .standard,
+        backgroundImage: NSImage? = nil,
+        // Read from the saved settings when the caller doesn't pass them.
+        imageDim: Double = LockStore.savedCardImageDim,
+        textStyle: LockCard.TextStyle = LockStore.savedCardTextStyle,
         verify: @escaping (String) async -> PINVerification,
         setPIN: @escaping (String) -> Void,
         completion: @escaping (NotchResult) -> Void,
         dismissed: @escaping (NotchResult) -> Void
     ) {
+        Telemetry.shared.count(.lockCardShown)
         let replacing = currentApp != nil
         if replacing {
             let previous = self.completion
@@ -204,6 +221,10 @@ final class NotchPanelController {
         model.icon = showsApp ? app.icon : nil
         model.showsApp = showsApp
         model.note = note
+        model.background = background
+        model.backgroundImage = backgroundImage
+        model.imageDim = LockCard.clampedImageDim(imageDim)
+        model.textStyle = textStyle
         model.entered = ""
         model.isVerifyingPIN = false
         model.pinLength = pinLength
@@ -225,6 +246,7 @@ final class NotchPanelController {
         presentedAt = Date()
         reportedVisible = false
         notKeySince = nil
+        keyMissedAt = nil
         notVisibleSince = nil
         lastRecovery = .none
         rebuilds = 0
@@ -339,6 +361,13 @@ final class NotchPanelController {
         }
         add(center, NSWindow.didResignKeyNotification, panel) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.reclaimFocus() }
+        }
+        // Activation finishes after `takeFocus` asked for it; making the card
+        // key before then can leave WindowServer sending keys elsewhere.
+        add(center, NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            guard let self, self.currentApp != nil, !self.isDismissing, !self.ownerCheck.isRunning,
+                  let panel = self.panel else { return }
+            panel.makeKeyAndOrderFront(nil)
         }
         add(workspace, NSWorkspace.didActivateApplicationNotification) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
@@ -465,7 +494,7 @@ final class NotchPanelController {
     /// When the card can't take typing, say so; a click on it fixes that.
     private func updateFocusHint() {
         guard let panel, currentApp != nil, !isDismissing, model.settled else { return }
-        let hasFocus = panel.isKeyWindow && NSApp.isActive
+        let hasFocus = panel.isKeyWindow && NSApp.isActive && keyMissedAt == nil
         if hasFocus || ownerCheck.isRunning {
             notKeySince = nil
             if model.focusHint != nil {
@@ -475,7 +504,8 @@ final class NotchPanelController {
         }
         let since = notKeySince ?? Date()
         notKeySince = since
-        guard Date().timeIntervalSince(since) >= 0.5 else { return }
+        // A missed key is proof already: say so at once.
+        guard keyMissedAt != nil || Date().timeIntervalSince(since) >= 0.5 else { return }
         let hint = model.biometricsAvailable && model.mode == .unlock ? "Touch ID paused · click here to resume" : "Click here, then type your PIN"
         if model.focusHint != hint {
             withAnimation(.easeOut(duration: 0.15)) { model.focusHint = hint }
@@ -530,8 +560,12 @@ final class NotchPanelController {
             guard let self, self.generation == generation, self.currentApp != nil, !self.isDismissing else { return }
             switch result {
             case .success:
+                Telemetry.shared.count(.unlockCardTouchID)
                 self.dismiss(result: .unlocked)
-            case .noMatch, .failed, .cancelled:
+            case .noMatch, .failed:
+                Telemetry.shared.count(.touchIDFailed)
+                self.model.message = "Touch ID didn't work. Type your PIN"
+            case .cancelled:
                 self.model.message = "Touch ID didn't work. Type your PIN"
             case .interrupted:
                 break
@@ -589,6 +623,7 @@ final class NotchPanelController {
         case .done(let pin):
             setPIN?(pin)
             lockLog.notice("PIN reset with the Mac password (lock card)")
+            Telemetry.shared.count(.pinReset)
             dismiss(result: .unlocked)
         }
     }
@@ -607,6 +642,7 @@ final class NotchPanelController {
         model.isVerifyingPIN = false
         switch result {
         case .accepted:
+            Telemetry.shared.count(.unlockCardPIN)
             dismiss(result: .unlocked)
         case .rejected:
             model.entered = ""
@@ -627,7 +663,9 @@ final class NotchPanelController {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             let keyCode = event.keyCode
-            let characters = event.charactersIgnoringModifiers
+            // What was typed, falling back to the bare key: either may be the
+            // one a passcode accepts (Caps Lock, keys sent by other software).
+            let characters = [event.characters, event.charactersIgnoringModifiers]
             let window = event.window
             // Only a Bool crosses the actor boundary; NSEvent isn't Sendable.
             let consumed = MainActor.assumeIsolated { () -> Bool in
@@ -644,8 +682,10 @@ final class NotchPanelController {
         escapeTaps.reset()
         escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let isEscape = event.keyCode == 53 && !event.isARepeat
+            // Plain typing only: ⌘Tab and other shortcuts are the user going elsewhere.
+            let isTyping = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
             let time = event.timestamp
-            MainActor.assumeIsolated { self?.handleGlobalKey(isEscape: isEscape, at: time) }
+            MainActor.assumeIsolated { self?.handleGlobalKey(isEscape: isEscape, isTyping: isTyping, at: time) }
         }
     }
 
@@ -656,10 +696,11 @@ final class NotchPanelController {
         escapeMonitor = nil
     }
 
-    private func handleGlobalKey(isEscape: Bool, at time: TimeInterval) {
+    private func handleGlobalKey(isEscape: Bool, isTyping: Bool, at time: TimeInterval) {
         guard currentApp != nil, !isDismissing else { return }
         guard isEscape else {
             escapeTaps.reset()
+            if isTyping { keyWentElsewhere() }
             return
         }
         guard escapeTaps.press(at: time) else { return }
@@ -667,9 +708,30 @@ final class NotchPanelController {
         dismiss(result: .cancelled)
     }
 
-    private func handleKey(keyCode: UInt16, characters: String?) {
+    /// A key went to another app while the card is up and the keyboard should
+    /// be the card's (the locked app or Fortify is in front): take focus back
+    /// and show "Click here, then type your PIN" until a key reaches the card.
+    /// The key itself is only noticed, never read.
+    private func keyWentElsewhere() {
+        guard !ownerCheck.isRunning, panel != nil else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard front == currentApp?.processIdentifier || front == ProcessInfo.processInfo.processIdentifier else { return }
+        if keyMissedAt == nil {
+            lockLog.notice("A key went to another app while the card was up; taking focus back")
+        }
+        keyMissedAt = Date()
+        takeFocus()
+        updateFocusHint()
+    }
+
+    private func handleKey(keyCode: UInt16, characters candidates: [String?]) {
         // Typing may start the moment the card appears, before it finishes animating.
         guard currentApp != nil, !isDismissing, !model.isVerifyingPIN else { return }
+        // A key reached the card: it has the keyboard.
+        if keyMissedAt != nil {
+            keyMissedAt = nil
+            updateFocusHint()
+        }
         switch keyCode {
         case 53: // esc
             dismiss(result: .cancelled)
@@ -680,9 +742,9 @@ final class NotchPanelController {
         case 36, 76: // return, enter
             Task { await submit() }
         default:
-            guard let chars = characters, chars.count == 1,
-                  let ch = chars.first, Passcode.accepts(ch, letters: model.pinHasLetters),
-                  model.entered.count < model.pinLength else { return }
+            let ch = candidates.lazy.compactMap { $0 }.filter { $0.count == 1 }.compactMap(\.first)
+                .first { Passcode.accepts($0, letters: self.model.pinHasLetters) }
+            guard let ch, model.entered.count < model.pinLength else { return }
             model.entered.append(contentsOf: Passcode.normalized(String(ch)))
             model.message = nil
             if model.entered.count == model.pinLength {

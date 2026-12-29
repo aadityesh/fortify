@@ -9,3 +9,6 @@ graphify-out/
 .agents/
 skills-lock.json
 .claude/skills/
+
+# Local screenshots and other assets (scripts/screenshots.sh)
+Assets/

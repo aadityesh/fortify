@@ -1,17 +1,26 @@
 import SwiftUI
 
-/// The rounded card that grows out of the notch. It follows the light / dark
-/// appearance; collapsed it is always black, so it hides in the notch.
+/// The rounded card that grows out of the notch. By default it follows the
+/// light / dark appearance; it can also be a color or a picture (Settings →
+/// Lock card). Collapsed it is always black, so it hides in the notch.
 struct NotchLockView: View {
     let model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let size = model.expanded ? model.expandedSize : model.notchSize
+        let shape = RoundedRectangle(cornerRadius: model.expanded ? 26 : 10, style: .continuous)
 
         ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: model.expanded ? 26 : 10, style: .continuous)
-                .fill(model.expanded ? Palette.notchCard : .black)
+            shape
+                .fill(.black)
+                .overlay {
+                    backdrop
+                        .opacity(model.expanded ? 1 : 0)
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
+                }
                 .shadow(color: model.expanded ? Palette.notchShadow : .clear, radius: 20, y: 10)
                 .overlay {
                     RoundedRectangle(cornerRadius: model.expanded ? 26 : 10, style: .continuous)
@@ -23,6 +32,8 @@ struct NotchLockView: View {
 
             if model.expanded {
                 content
+                    // A soft halo keeps small text apart from a busy picture.
+                    .shadow(color: hasPicture ? scrimColor.opacity(0.35) : .clear, radius: 1.5)
                     .padding(.top, model.notchSize.height + 6)
                     .padding(.horizontal, 22)
                     .padding(.bottom, 18)
@@ -34,6 +45,8 @@ struct NotchLockView: View {
             }
         }
         .frame(width: size.width, height: size.height)
+        // Light text on dark fills, dark text on light ones.
+        .environment(\.colorScheme, inkScheme ?? colorScheme)
         // A click anywhere on the card takes focus back from whatever app grabbed it.
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .onTapGesture { model.onRefocus() }
@@ -43,6 +56,76 @@ struct NotchLockView: View {
         .modifier(Shake(animatableData: reduceMotion ? 0 : CGFloat(model.attempts)))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+
+    @ViewBuilder private var backdrop: some View {
+        switch model.background {
+        case .standard:
+            Palette.notchCard
+        case .color(let rgb):
+            Color.hex(rgb)
+        case .image:
+            if let image = model.backgroundImage {
+                // Sized to the card, then filled, so clipping cuts at the card's edge.
+                Color.clear
+                    .overlay {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                    }
+                    // Dim picture (Settings → Lock card).
+                    .overlay(Color.black.opacity(model.imageDim))
+                    // A scrim behind the title row and the footer, where the
+                    // smallest text sits, so it reads even with little dimming.
+                    .overlay(LinearGradient(
+                        stops: [
+                            .init(color: scrimColor.opacity(0.45), location: 0),
+                            .init(color: scrimColor.opacity(0.2), location: 0.4),
+                            .init(color: scrimColor.opacity(0.2), location: 0.6),
+                            .init(color: scrimColor.opacity(0.5), location: 1),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    ))
+            } else {
+                Palette.notchCard
+            }
+        }
+    }
+
+    /// A picture fills the card.
+    private var hasPicture: Bool {
+        model.background == .image && model.backgroundImage != nil
+    }
+
+    /// True for light text, false for dark; nil follows the app's appearance.
+    private var lightText: Bool? {
+        if model.background == .image, model.backgroundImage == nil { return nil }
+        let size = model.expandedSize
+        let pictureColor = hasPicture && model.textStyle == .auto && size.height > 0
+            ? model.backgroundImage.flatMap { CardBackgroundImage.averageColor(of: $0, aspect: size.width / size.height) }
+            : nil
+        return LockCard.usesLightText(
+            style: model.textStyle,
+            background: model.background,
+            pictureColor: pictureColor,
+            imageDim: model.imageDim
+        )
+    }
+
+    /// The appearance the card's text uses on its fill; nil follows the app's.
+    private var inkScheme: ColorScheme? {
+        lightText.map { $0 ? .dark : .light }
+    }
+
+    /// Opposite the text, so the scrim always adds contrast.
+    private var scrimColor: Color {
+        lightText == false ? .white : .black
+    }
+
+    // Everything but the title is the text color, fainter, so it contrasts
+    // with any fill as the title does (a fixed grey vanished on pictures).
+    private var secondaryInk: Color { Palette.textPrimary.opacity(0.72) }
+    private var emptyDotInk: Color { Palette.textPrimary.opacity(0.24) }
 
     private var content: some View {
         VStack(spacing: 0) {
@@ -62,8 +145,11 @@ struct NotchLockView: View {
                         .lineLimit(1)
                     Text(model.message ?? (model.mode == .unlock ? model.note : nil) ?? subtitle)
                         .font(.system(size: 12))
-                        .foregroundStyle(model.message != nil ? Palette.danger : Palette.textSecondary)
-                        .lineLimit(1)
+                        .foregroundStyle(model.message != nil ? Palette.danger : secondaryInk)
+                        // A full message (`LockCard.messageLimit`) takes two lines.
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .contentTransition(.opacity)
                 }
                 Spacer(minLength: 0)
@@ -74,7 +160,7 @@ struct NotchLockView: View {
 
             Spacer(minLength: 10)
 
-            PinDots(length: model.pinLength, filled: model.entered.count)
+            PinDots(length: model.pinLength, filled: model.entered.count, empty: emptyDotInk)
                 .opacity(model.mode == .confirmingOwner ? 0.35 : 1)
 
             Group {
@@ -82,7 +168,7 @@ struct NotchLockView: View {
                     Button(action: model.onForgotPIN) {
                         Text("Forgot PIN?")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(Palette.textSecondary)
+                            .foregroundStyle(secondaryInk)
                             .underline()
                             .contentShape(Rectangle())
                     }
@@ -106,7 +192,7 @@ struct NotchLockView: View {
                         } else {
                             Image(systemName: "touchid")
                                 .font(.system(size: 15))
-                                .foregroundStyle(Palette.textSecondary.opacity(0.7))
+                                .foregroundStyle(secondaryInk)
                         }
                     }
                     .frame(width: 24, height: 24)
@@ -130,20 +216,20 @@ struct NotchLockView: View {
                 } else if model.mode != .unlock {
                     Text(model.mode == .confirmingOwner ? "Waiting for your Mac password…" : "Your locked apps will use the new PIN")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Palette.textSecondary)
+                        .foregroundStyle(secondaryInk)
                         .lineLimit(1)
                 } else {
                     Text(model.biometricsAvailable ? "Touch ID or type your PIN" : (model.touchIDNote.map { "\($0) · type your PIN" } ?? "Type your PIN"))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Palette.textSecondary)
+                        .foregroundStyle(secondaryInk)
                 }
                 Spacer()
                 Button(action: model.onCancel) {
                     HStack(spacing: 6) {
-                        Keycap(text: "esc")
+                        Keycap(text: "esc", foreground: secondaryInk, border: Palette.textPrimary.opacity(0.3))
                         Text("to cancel")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(Palette.textSecondary)
+                            .foregroundStyle(secondaryInk)
                     }
                 }
                 .buttonStyle(.plain)
@@ -195,6 +281,23 @@ struct Shake: GeometryEffect {
 #Preview("Notch · New PIN") {
     let model = NotchModel.preview(entered: "12")
     model.mode = .newPIN
+    return NotchLockView(model: model)
+        .frame(width: 470, height: 260)
+        .background(Color.gray.opacity(0.3))
+}
+
+#Preview("Notch · Color") {
+    let model = NotchModel.preview()
+    model.background = .color(0x1C2541)
+    return NotchLockView(model: model)
+        .frame(width: 470, height: 260)
+        .background(Color.gray.opacity(0.3))
+}
+
+#Preview("Notch · Long message on yellow") {
+    let model = NotchModel.preview(entered: "12")
+    model.background = .color(0xE9C46A)
+    model.note = String(repeating: "Ask me before you open this one, ", count: 2).prefix(LockCard.messageLimit).description
     return NotchLockView(model: model)
         .frame(width: 470, height: 260)
         .background(Color.gray.opacity(0.3))

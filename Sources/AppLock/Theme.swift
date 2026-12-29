@@ -11,6 +11,13 @@ extension NSColor {
         )
     }
 
+    /// 0xRRGGBB in sRGB; nil for colors with no RGB form (patterns).
+    var hexRGB: UInt32? {
+        guard let srgb = usingColorSpace(.sRGB) else { return nil }
+        func byte(_ c: CGFloat) -> UInt32 { UInt32((min(max(c, 0), 1) * 255).rounded()) }
+        return byte(srgb.redComponent) << 16 | byte(srgb.greenComponent) << 8 | byte(srgb.blueComponent)
+    }
+
     /// A color that resolves against the view's or window's effective macOS appearance.
     static func adaptive(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> NSColor {
         NSColor(name: nil) { appearance in

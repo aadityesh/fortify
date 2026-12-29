@@ -72,6 +72,16 @@ struct AppListView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             topBar
+            if Updater.shared.showsNotice {
+                UpdateNotice(updater: .shared)
+                    .padding(.top, 26)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if Telemetry.shared.shouldAsk {
+                TelemetryPrompt(telemetry: .shared)
+                    .padding(.top, 26)
+                    .transition(.opacity)
+            }
             protectionSummary
                 .padding(.top, 26)
             appHeading
@@ -84,12 +94,16 @@ struct AppListView: View {
         .padding(.horizontal, 30)
         .padding(.top, 24)
         .padding(.bottom, 24)
-        .sheet(isPresented: $state.showSettings) {
-            SettingsView().environment(state)
-        }
         .onChange(of: state.searchFocusToken) { searchFocused = true }
         // Apps installed since the last scan show up when the list does.
         .task { state.catalog.reload() }
+        // The lock shortcut confirms with a notification. Ask here, with
+        // Fortify in front and onboarding done, rather than mid-shortcut.
+        .task {
+            if !isRenderingScreenshots, !isRunningForPreviews, state.store.lockShortcut != nil, NSApp.isActive {
+                LockNotifier.askIfUndecided()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             state.catalog.reload()
         }
@@ -129,13 +143,13 @@ struct AppListView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Text(protectedCount == 1 ? "1 app protected" : "\(protectedCount) apps protected")
+            Text("\(Plural.count(protectedCount, "app")) protected")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(protectedCount > 0 ? Palette.positiveText : Palette.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(protectedCount > 0 ? Palette.positiveFill : Palette.surfaceMuted, in: Capsule())
-                .accessibilityLabel("\(protectedCount) apps protected")
+                .accessibilityLabel("\(Plural.count(protectedCount, "app")) protected")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,12 +235,13 @@ struct AppListView: View {
     }
 
     private func bulkTitle(count: Int) -> String {
-        let apps = count == 1 ? "1 app" : "\(count) apps"
+        let apps = Plural.count(count, "app")
         return filter == .locked ? "Unlock \(apps)?" : "Lock \(apps)?"
     }
 
     private func applyBulk(_ ids: [String]) {
         if filter == .locked {
+            Telemetry.shared.count(.unlockAllInList)
             ids.forEach { state.store.setLocked($0, false) }
         } else {
             state.lockAll(ids)
@@ -569,7 +584,7 @@ private struct CategoryHeader: View {
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: collapsed)
-        .accessibilityLabel("\(category.title), \(count) apps")
+        .accessibilityLabel("\(category.title), \(Plural.count(count, "app"))")
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityAddTraits(.isHeader)
     }

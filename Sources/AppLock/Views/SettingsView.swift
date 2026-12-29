@@ -1,68 +1,108 @@
 import SwiftUI
 
+/// The pages of Settings, listed in the sidebar as in System Settings.
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general
+    case unlocking
+    case locking
+    case shortcuts
+    case lockCard
+    case privacy
+    case about
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .unlocking: "Touch ID & PIN"
+        case .locking: "Locking"
+        case .shortcuts: "Shortcuts"
+        case .lockCard: "Lock Card"
+        case .privacy: "Privacy"
+        case .about: "About"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .general: "Your name, how \(AppInfo.name) looks, how it starts, and updates."
+        case .unlocking: "How you unlock your apps, and where a wrong PIN was typed."
+        case .locking: "When unlocked apps lock again."
+        case .shortcuts: "Keys that lock apps from anywhere on your Mac."
+        case .lockCard: "What people see when they open a locked app."
+        case .privacy: "Anonymous usage sharing, and exactly what's sent."
+        case .about: "Your version, how to reach the developer, and how to support Fortify."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .unlocking: "touchid"
+        case .locking: "lock.fill"
+        case .shortcuts: "command"
+        case .lockCard: "rectangle.topthird.inset.filled"
+        case .privacy: "hand.raised.fill"
+        case .about: "heart.fill"
+        }
+    }
+
+    /// The icon tile's color, the same in light and dark like System Settings.
+    var tint: UInt32 {
+        switch self {
+        case .general: 0x8E8E93
+        case .unlocking: 0xFF453A
+        case .locking: 0x30A14E
+        case .shortcuts: 0x5E5CE6
+        case .lockCard: 0xFF9F0A
+        case .privacy: 0x0A84FF
+        case .about: 0xFF375F
+        }
+    }
+}
+
+/// Settings fill the main window: pages on the left, the chosen page's
+/// settings on the right.
 struct SettingsView: View {
     @Environment(AppState.self) private var state
-    @Environment(\.dismiss) private var dismiss
 
+    @AppStorage("settingsPage") private var page: SettingsPage = .general
+    @State private var hoveredPage: SettingsPage?
     @State private var startAtLogin = LoginItem.isEnabled
     @State private var loginMessage: String?
     @State private var changingPIN = false
+    @State private var showingTelemetryDetails = false
     @State private var pinChanged = false
     @State private var hasAccessibility = AppHider.hasAccessibility
     /// Read on open and when the app comes back, not per redraw (it asks coreauthd).
     @State private var touchID = Biometrics.status
     @State private var shortcutMessage: String?
     @State private var lockAllMessage: String?
+    @State private var pictureMessage: String?
     /// Showing the minutes field: chosen "Custom…", or a time not in the menu.
     @State private var customAway = false
     private static let customTag: TimeInterval = -1
+    static let sidebarWidth: CGFloat = 210
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(changingPIN ? "Change PIN" : "Settings")
-                    .font(Typo.display(28))
-                Spacer()
-                Button(changingPIN ? "Cancel" : "Done") {
-                    if changingPIN { changingPIN = false } else { dismiss() }
-                }
-                .buttonStyle(OutlineButtonStyle())
-                .font(Typo.bodyMedium)
-                .keyboardShortcut(.cancelAction)
-            }
-            .padding(.bottom, 20)
-
-            if changingPIN {
-                PinCreationFlow(
-                    createTitle: "New PIN",
-                    createSubtitle: "Choose 4 or 6 digits, or letters and numbers.",
-                    onComplete: { pin in
-                        state.store.setPIN(pin)
-                        pinChanged = true
-                        changingPIN = false
-                    }
-                )
-                .frame(height: 380)
-                .padding(.vertical, 12)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if !hasAccessibility { accessibilityWarning }
-                        unlockingSection
-                        lockingSection
-                        lockCardSection
-                        generalSection
-                        quitFooter
-                    }
-                }
-                .scrollIndicators(.automatic)
-            }
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: Self.sidebarWidth)
+                .frame(maxHeight: .infinity)
+                .background(Palette.surfaceMuted)
+            Rectangle()
+                .fill(Palette.border)
+                .frame(width: 1)
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(24)
-        .frame(width: 600, height: 640)
+        .ignoresSafeArea()
         .background(Palette.background)
         .foregroundStyle(Palette.textPrimary)
         .onAppear {
+            // The hidden app list may still hold the keyboard; don't type into it.
+            NSApp.keyWindow?.makeFirstResponder(nil)
             refreshLoginMessage()
             customAway = !AwayLock.isPreset(state.store.awayLockAfter)
         }
@@ -78,26 +118,290 @@ struct SettingsView: View {
                 refreshLoginMessage()
             }
         }
-    }
-
-    // MARK: - Sections
-
-    /// Only shown when it's missing: with it allowed there's nothing to do.
-    private var accessibilityWarning: some View {
-        row(
-            title: "Accessibility is off",
-            subtitle: "Some locked apps may stay visible behind the lock until you allow it."
-        ) {
-            Button("Allow") { AppHider.requestAccessibility() }
-                .buttonStyle(OutlineButtonStyle(foreground: Palette.danger))
-                .font(Typo.bodyMedium)
+        .onChange(of: page) {
+            changingPIN = false
+            pinChanged = false
         }
-        .card()
     }
 
-    private var unlockingSection: some View {
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                profile
+                    .padding(.bottom, 14)
+                if let version = updater.availableVersion {
+                    notice("Update to \(version)", count: 1,
+                           help: "See what's new in \(AppInfo.name) \(version) and install it.") {
+                        updater.checkForUpdates()
+                    }
+                    .padding(.bottom, hasAccessibility ? 12 : 4)
+                }
+                if !hasAccessibility {
+                    notice("Accessibility is off", count: 1,
+                           help: "Some locked apps may stay visible behind the lock until you allow it.") {
+                        AppHider.requestAccessibility()
+                    }
+                    .padding(.bottom, 12)
+                }
+                ForEach(SettingsPage.allCases) { sidebarItem($0) }
+            }
+            .padding(.horizontal, 10)
+            // Clear of the window's close, minimize and zoom buttons.
+            .padding(.top, 44)
+            .padding(.bottom, 16)
+        }
+        .scrollIndicators(.never)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings pages")
+    }
+
+    /// Who's using Fortify, where System Settings shows the account.
+    private var profile: some View {
+        let name = state.userName.trimmingCharacters(in: .whitespaces)
+        return HStack(spacing: 10) {
+            if let initial = name.first {
+                Text(String(initial).uppercased())
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.onAccent)
+                    .frame(width: 36, height: 36)
+                    .background(Palette.accent, in: Circle())
+            } else {
+                BrandMark(size: 36)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name.isEmpty ? AppInfo.name : name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(name.isEmpty ? versionText : AppInfo.name)
+                    .font(Typo.caption)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var updater: Updater { .shared }
+
+    private var updateSubtitle: String {
+        if let version = updater.availableVersion { return "\(AppInfo.name) \(version) is available." }
+        guard let last = updater.lastCheck else { return "Up to date." }
+        return "Up to date. Checked \(last.formatted(.relative(presentation: .named)))."
+    }
+
+    private var versionText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return version.map { "Version \($0)" } ?? "Settings"
+    }
+
+    /// Something that needs you, with a red count, like "Software Update Available".
+    private func notice(_ title: String, count: Int, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                CountBadge(count: count)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityHint(help)
+    }
+
+    private func sidebarItem(_ item: SettingsPage) -> some View {
+        let selected = item == page
+        let badge = item == .unlocking ? state.store.failedUnlocks.count : 0
+        return Button { page = item } label: {
+            HStack(spacing: 9) {
+                SettingsIcon(page: item, size: 22)
+                Text(item.title)
+                    .font(Typo.body)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if badge > 0 { CountBadge(count: badge) }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .foregroundStyle(selected ? Palette.onAccent : Palette.textPrimary)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Palette.accent : hoveredPage == item ? Palette.border : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredPage = item } else if hoveredPage == item { hoveredPage = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(badge > 0 ? Plural.count(badge, "wrong PIN attempt") : "")
+    }
+
+    // MARK: - Detail
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(changingPIN ? "Cancel" : "Done") {
+                    if changingPIN { changingPIN = false } else { state.showSettings = false }
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .font(Typo.bodyMedium)
+                .keyboardShortcut(.cancelAction)
+                .help(changingPIN ? "Keep your current PIN" : "Back to your apps (esc)")
+            }
+            .padding(.top, 12)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+
+            if changingPIN {
+                changePIN
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        header(page)
+                        pageContent
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.automatic)
+                .id(page)
+            }
+        }
+    }
+
+    private var changePIN: some View {
+        PinCreationFlow(
+            createTitle: "New PIN",
+            createSubtitle: "Choose 4 or 6 digits, or letters and numbers.",
+            onComplete: { pin in
+                state.store.setPIN(pin)
+                Telemetry.shared.count(.pinChanged)
+                pinChanged = true
+                changingPIN = false
+            }
+        )
+        .frame(height: 380)
+        .padding(24)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The page's icon, name and what it's for, as at the top of a System Settings page.
+    private func header(_ item: SettingsPage) -> some View {
+        VStack(spacing: 8) {
+            SettingsIcon(page: item, size: 52)
+            Text(item.title)
+                .font(.system(size: 22, weight: .bold))
+            Text(item.summary)
+                .font(Typo.body)
+                .foregroundStyle(Palette.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 22)
+        .padding(.horizontal, 24)
+        .card()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch page {
+        case .general: generalPage
+        case .unlocking: unlockingPage
+        case .locking: lockingPage
+        case .shortcuts: shortcutsPage
+        case .lockCard: lockCardPage
+        case .privacy: privacyPage
+        case .about: aboutPage
+        }
+    }
+
+    // MARK: - Pages
+
+    @ViewBuilder private var generalPage: some View {
+        @Bindable var state = state
+        group {
+            row(title: "Your name", subtitle: state.userName.isEmpty
+                ? "Add your name and \(AppInfo.name) greets you with it."
+                : "\(AppInfo.name) greets you as \(state.userName).") {
+                TextField("Your name", text: $state.userName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+                    .onSubmit { state.userName = state.userName.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+            divider
+            row(title: "Appearance", subtitle: appearanceSubtitle) {
+                Picker("Appearance", selection: $state.theme) {
+                    ForEach(ThemePreference.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+        }
+        group {
+            row(title: "Start at login", subtitle: loginMessage ?? "Your apps are locked from the moment you sign in.") {
+                Toggle("Start at login", isOn: $startAtLogin)
+                    .labelsHidden()
+                    .toggleStyle(GreenToggleStyle())
+            }
+            divider
+            row(title: "Menu bar icon", subtitle: "Open \(AppInfo.name) or lock all apps from the menu bar.") {
+                Toggle("Menu bar icon", isOn: $state.showMenuBarIcon)
+                    .labelsHidden()
+                    .toggleStyle(GreenToggleStyle())
+            }
+        }
+        if updater.isAvailable {
+            @Bindable var updater = updater
+            group {
+                row(title: "Version \(Updater.currentVersion)", subtitle: updateSubtitle) {
+                    if updater.availableVersion != nil {
+                        Button("Update") { updater.checkForUpdates() }
+                            .buttonStyle(PillButtonStyle())
+                            .font(Typo.bodyMedium)
+                    } else {
+                        Button(updater.isChecking ? "Checking…" : "Check Now") { updater.checkForUpdates() }
+                            .buttonStyle(OutlineButtonStyle())
+                            .font(Typo.bodyMedium)
+                            .disabled(updater.isChecking)
+                    }
+                }
+                divider
+                row(title: "Check for updates automatically",
+                    subtitle: "Once a day. Nothing installs until you choose Update.") {
+                    Toggle("Check for updates automatically", isOn: $updater.checksAutomatically)
+                        .labelsHidden()
+                        .toggleStyle(GreenToggleStyle())
+                }
+            }
+        }
+        group {
+            row(title: "Quit \(AppInfo.name)", subtitle: "Locked apps aren't protected while \(AppInfo.name) is closed.") {
+                Button("Quit", role: .destructive) { state.quit() }
+                    .buttonStyle(OutlineButtonStyle(foreground: Palette.danger))
+                    .font(Typo.bodyMedium)
+            }
+        }
+    }
+
+    @ViewBuilder private var unlockingPage: some View {
         @Bindable var store = state.store
-        return section("Unlocking") {
+        group {
             row(title: "Touch ID", subtitle: touchIDSubtitle) {
                 Toggle("Touch ID", isOn: $store.useTouchID)
                     .labelsHidden()
@@ -112,7 +416,8 @@ struct SettingsView: View {
                     .buttonStyle(OutlineButtonStyle())
                     .font(Typo.bodyMedium)
             }
-            divider
+        }
+        group {
             row(title: "Wrong PIN attempts", subtitle: attemptsSubtitle(store.failedUnlocks.count)) {
                 if !store.failedUnlocks.isEmpty {
                     Button("Clear") { store.clearFailedUnlocks() }
@@ -129,7 +434,6 @@ struct SettingsView: View {
     private func attemptsSubtitle(_ count: Int) -> String {
         switch count {
         case 0: "None. A wrong PIN typed on the lock card or here shows up here."
-        case 1: "1 recently. After 5 in a row, unlocking pauses."
         default: "\(count) recently. After 5 in a row, unlocking pauses."
         }
     }
@@ -155,9 +459,21 @@ struct SettingsView: View {
         .accessibilityLabel("Wrong PIN attempts")
     }
 
-    private var lockingSection: some View {
+    @ViewBuilder private var lockingPage: some View {
         @Bindable var store = state.store
-        return section("Locking") {
+        if !hasAccessibility {
+            group {
+                row(
+                    title: "Accessibility is off",
+                    subtitle: "Some locked apps may stay visible behind the lock until you allow it."
+                ) {
+                    Button("Allow") { AppHider.requestAccessibility() }
+                        .buttonStyle(OutlineButtonStyle(foreground: Palette.danger))
+                        .font(Typo.bodyMedium)
+                }
+            }
+        }
+        group {
             row(title: "Lock when I leave an app", subtitle: leaveSubtitle(store.relockWhenLeaving)) {
                 Toggle("Lock when I leave an app", isOn: $store.relockWhenLeaving)
                     .labelsHidden()
@@ -188,8 +504,13 @@ struct SettingsView: View {
                 }
                 .fixedSize()
             }
-            divider
-            row(title: "Lock app shortcut", subtitle: shortcutSubtitle) {
+        }
+    }
+
+    @ViewBuilder private var shortcutsPage: some View {
+        @Bindable var store = state.store
+        group {
+            row(title: "Lock app", subtitle: shortcutSubtitle) {
                 ShortcutRecorder(
                     shortcut: $store.lockShortcut,
                     message: $shortcutMessage,
@@ -199,7 +520,7 @@ struct SettingsView: View {
                 )
             }
             divider
-            row(title: "Lock all shortcut", subtitle: lockAllSubtitle) {
+            row(title: "Lock all", subtitle: lockAllSubtitle) {
                 ShortcutRecorder(
                     shortcut: $store.lockAllShortcut,
                     message: $lockAllMessage,
@@ -211,9 +532,24 @@ struct SettingsView: View {
         }
     }
 
-    private var lockCardSection: some View {
+    @ViewBuilder private var lockCardPage: some View {
         @Bindable var store = state.store
-        return section("Lock card") {
+        let note = LockCard.cleaned(store.cardMessage)
+        group {
+            LockCardPreview(
+                showsApp: store.cardShowsApp,
+                note: note.isEmpty ? nil : note,
+                background: store.cardBackground,
+                image: store.cardBackgroundImage,
+                imageDim: store.cardImageDim,
+                textStyle: store.cardTextStyle
+            )
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first else { return false }
+                usePicture(url)
+                return true
+            }
+            divider
             row(title: "Show the app's name and icon", subtitle: store.cardShowsApp
                 ? "The card says which app is locked."
                 : "The card says \u{201C}This app is locked\u{201D}, so people nearby can't see which app.") {
@@ -225,7 +561,7 @@ struct SettingsView: View {
             row(title: "Message", subtitle: "Shown on the card instead of \u{201C}Unlock to open it\u{201D}. Leave empty for none.") {
                 TextField(messageExample, text: $store.cardMessage)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 220)
+                    .frame(width: 200)
                     .onChange(of: store.cardMessage) { _, text in
                         if text.count > LockCard.messageLimit {
                             store.cardMessage = String(text.prefix(LockCard.messageLimit))
@@ -234,62 +570,207 @@ struct SettingsView: View {
                     .onSubmit { store.cardMessage = LockCard.cleaned(store.cardMessage) }
             }
         }
+        group {
+            row(title: "Background", subtitle: backgroundSubtitle(store.cardBackground)) {
+                CardBackgroundSwatches(background: $store.cardBackground, image: store.cardBackgroundImage)
+            }
+            if store.cardBackground != .standard {
+                divider
+                row(title: "Text color", subtitle: textStyleSubtitle(store.cardTextStyle), warning: textIsHardToRead) {
+                    Picker("Text color", selection: $store.cardTextStyle) {
+                        ForEach(LockCard.TextStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            }
+            divider
+            row(title: "Picture", subtitle: pictureMessage ?? (store.cardBackgroundImage == nil
+                ? "Use your own picture, or drop one on the preview."
+                : "Darkened a little so the text stays readable.")) {
+                HStack(spacing: 8) {
+                    if store.cardBackgroundImage != nil {
+                        Button("Remove") {
+                            pictureMessage = nil
+                            store.removeCardBackgroundImage()
+                        }
+                        .buttonStyle(OutlineButtonStyle(foreground: Palette.danger))
+                        .font(Typo.bodyMedium)
+                    }
+                    Button(store.cardBackgroundImage == nil ? "Choose…" : "Change…") {
+                        chooseCardPicture(usePicture)
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .font(Typo.bodyMedium)
+                }
+                .fixedSize()
+            }
+            if store.cardBackground == .image, store.cardBackgroundImage != nil {
+                divider
+                row(title: "Dim picture", subtitle: "Darker keeps the text readable on bright, busy pictures.") {
+                    HStack(spacing: 10) {
+                        Slider(value: $store.cardImageDim, in: LockCard.imageDimRange)
+                            .tint(Palette.accent)
+                            .frame(width: 150)
+                            .accessibilityLabel("Dim picture")
+                            .accessibilityValue("\(Int((store.cardImageDim * 100).rounded())) percent")
+                        Text("\(Int((store.cardImageDim * 100).rounded()))%")
+                            .font(Typo.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.textSecondary)
+                            .frame(width: 32, alignment: .trailing)
+                    }
+                }
+            }
+        }
+    }
+
+    static let supportEmail = "support@getfortify.app"
+    static let developerHandle = "mambacodes"
+    private static let links = (
+        email: URL(string: "mailto:support@getfortify.app")!,
+        developer: URL(string: "https://x.com/mambacodes")!,
+        website: URL(string: "https://getfortify.app")!,
+        source: URL(string: "https://github.com/aadityesh/fortify")!
+    )
+
+    @ViewBuilder private var aboutPage: some View {
+        group {
+            HStack(spacing: 14) {
+                BrandMark(size: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(AppInfo.name)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(fullVersionText)
+                        .font(Typo.body)
+                        .foregroundStyle(Palette.textSecondary)
+                        .textSelection(.enabled)
+                    Text("Free and open source, under the MIT License.")
+                        .font(Typo.caption)
+                        .foregroundStyle(Palette.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .accessibilityElement(children: .combine)
+        }
+        group {
+            row(title: "Support Fortify",
+                subtitle: "Fortify is free, with no ads or subscription. A one-time payment, from $3, keeps new versions coming.") {
+                SupportButton()
+                    .font(Typo.bodyMedium)
+            }
+            divider
+            row(title: "Email", subtitle: Self.supportEmail) {
+                linkButton("Write", to: Self.links.email, help: "Opens a new email to \(Self.supportEmail)")
+            }
+            divider
+            row(title: "Developer", subtitle: "@\(Self.developerHandle) on X") {
+                linkButton("Follow", to: Self.links.developer, help: "Opens x.com/\(Self.developerHandle)")
+            }
+        }
+        group {
+            row(title: "Website", subtitle: "getfortify.app") {
+                linkButton("Open", to: Self.links.website, help: "Opens getfortify.app")
+            }
+            divider
+            row(title: "Source code", subtitle: "Read the code, report a bug or suggest a feature on GitHub.") {
+                linkButton("GitHub", to: Self.links.source, help: "Opens github.com/aadityesh/fortify")
+            }
+        }
+    }
+
+    private func linkButton(_ title: String, to url: URL, help: String) -> some View {
+        Button {
+            NSWorkspace.shared.open(url)
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9.5, weight: .bold))
+            }
+        }
+        .buttonStyle(OutlineButtonStyle())
+        .font(Typo.bodyMedium)
+        .help(help)
+    }
+
+    /// "Version 2.0.0 (3)".
+    private var fullVersionText: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return "Version \(Updater.currentVersion)" + (build.map { " (\($0))" } ?? "")
+    }
+
+    @ViewBuilder private var privacyPage: some View {
+        let telemetry = Telemetry.shared
+        group {
+            row(title: "Share anonymous usage", subtitle: telemetry.isEnabled
+                ? "Once a day: which features you use and how often. Never which apps you lock, your name or your PIN."
+                : "Off. Nothing is counted or sent.") {
+                Toggle("Share anonymous usage", isOn: Binding(
+                    get: { telemetry.isEnabled },
+                    set: { telemetry.setEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(GreenToggleStyle())
+            }
+            divider
+            row(title: "What's sent", subtitle: "Every field in a report, and what never leaves your Mac.") {
+                Button("View") { showingTelemetryDetails = true }
+                    .buttonStyle(OutlineButtonStyle())
+                    .font(Typo.bodyMedium)
+            }
+        }
+        .sheet(isPresented: $showingTelemetryDetails) { TelemetryDetailsView(telemetry: telemetry) }
+    }
+
+    // MARK: - Text
+
+    private func textStyleSubtitle(_ style: LockCard.TextStyle) -> String {
+        switch style {
+        case .auto: "Light or dark, whichever reads better."
+        case .light: "Always light, for dark backgrounds."
+        case .dark: "Always dark, for light backgrounds."
+        }
+    }
+
+    private func usePicture(_ url: URL) {
+        do {
+            try state.store.setCardBackgroundImage(from: url)
+            pictureMessage = nil
+        } catch {
+            pictureMessage = error.localizedDescription
+        }
+    }
+
+    private func backgroundSubtitle(_ background: LockCard.Background) -> String {
+        switch background {
+        case .standard: "Follows light and dark mode."
+        case .color: state.store.cardTextStyle == .auto
+            ? "Text turns light or dark to stay readable."
+            : "Text color is set below."
+        case .image: "Your picture."
+        }
+    }
+
+    /// Forced Light or Dark text that can't be read on the chosen color or picture.
+    private var textIsHardToRead: String? {
+        let store = state.store
+        let pictureColor = store.cardBackground == .image
+            ? store.cardBackgroundImage.flatMap { CardBackgroundImage.averageColor(of: $0, aspect: LockCard.cardAspect) }
+            : nil
+        guard LockCard.isHardToRead(
+            style: store.cardTextStyle, background: store.cardBackground,
+            pictureColor: pictureColor, imageDim: store.cardImageDim
+        ) else { return nil }
+        return "Hard to read on this background. Choose Auto."
     }
 
     private var messageExample: String {
         let name = state.userName.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? "Ask me before opening" : "Ask \(name) before opening"
     }
-
-    private var generalSection: some View {
-        @Bindable var state = state
-        return section("General") {
-            row(title: "Your name", subtitle: state.userName.isEmpty
-                ? "Add your name and Fortify greets you with it."
-                : "Fortify greets you as \(state.userName).") {
-                TextField("Your name", text: $state.userName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
-                    .onSubmit { state.userName = state.userName.trimmingCharacters(in: .whitespacesAndNewlines) }
-            }
-            divider
-            row(title: "Appearance", subtitle: appearanceSubtitle) {
-                Picker("Appearance", selection: $state.theme) {
-                    ForEach(ThemePreference.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
-            divider
-            row(title: "Start at login", subtitle: loginMessage ?? "Your apps are locked from the moment you sign in.") {
-                Toggle("Start at login", isOn: $startAtLogin)
-                    .labelsHidden()
-                    .toggleStyle(GreenToggleStyle())
-            }
-            divider
-            row(title: "Menu bar icon", subtitle: "Open \(AppInfo.name) or lock all apps from the menu bar.") {
-                Toggle("Menu bar icon", isOn: $state.showMenuBarIcon)
-                    .labelsHidden()
-                    .toggleStyle(GreenToggleStyle())
-            }
-        }
-    }
-
-    private var quitFooter: some View {
-        HStack(spacing: 12) {
-            Text("Locked apps aren't protected while \(AppInfo.name) is closed.")
-                .font(Typo.caption)
-                .foregroundStyle(Palette.textSecondary)
-            Spacer()
-            Button("Quit \(AppInfo.name)", role: .destructive) { state.quit() }
-                .buttonStyle(OutlineButtonStyle(foreground: Palette.danger))
-                .font(Typo.bodyMedium)
-        }
-        .padding(.horizontal, 4)
-    }
-
-    // MARK: - Text
 
     private var touchIDSubtitle: String {
         switch touchID {
@@ -381,8 +862,10 @@ struct SettingsView: View {
 
     // MARK: - Layout
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        SettingsSection(title, content: content)
+    /// A rounded group of rows, untitled as in System Settings.
+    private func group<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .card()
     }
 
     private var divider: some View { SettingsDivider() }
@@ -390,20 +873,57 @@ struct SettingsView: View {
     private func row<Accessory: View>(
         title: String,
         subtitle: String,
+        warning: String? = nil,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        SettingsRow(title: title, subtitle: subtitle, accessory: accessory)
+        SettingsRow(title: title, subtitle: subtitle, warning: warning, accessory: accessory)
+    }
+}
+
+/// A page's symbol on a colored rounded tile, as in System Settings.
+struct SettingsIcon: View {
+    let page: SettingsPage
+    var size: CGFloat = 22
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+            .fill(Color.hex(page.tint).gradient)
+            .frame(width: size, height: size)
+            .overlay(
+                Image(systemName: page.symbol)
+                    .font(.system(size: size * 0.52, weight: .semibold))
+                    .foregroundStyle(.white)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// A red count, as on System Settings' "Software Update Available".
+private struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Color.hex(0xFF453A), in: Capsule())
+            .accessibilityHidden(true)
     }
 }
 
 #Preview("Settings · Light") {
     SettingsView()
         .environment(AppState.preview(.unlocked))
+        .frame(width: 760, height: 680)
         .preferredColorScheme(.light)
 }
 
 #Preview("Settings · Dark") {
     SettingsView()
         .environment(AppState.preview(.unlocked))
+        .frame(width: 760, height: 680)
         .preferredColorScheme(.dark)
 }

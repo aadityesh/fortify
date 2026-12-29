@@ -8,7 +8,7 @@ let lockLog = Logger(subsystem: "com.aadi.applock", category: "lock")
 /// the AX "hidden" attribute, which macOS always honors. Without it, it falls back to
 /// `NSRunningApplication.hide()`, which macOS 14+ often ignores for a background caller.
 enum AppHider {
-    static var hasAccessibility: Bool { AXIsProcessTrusted() }
+    static var hasAccessibility: Bool { isRenderingScreenshots || AXIsProcessTrusted() }
 
     /// Shows the system "allow Accessibility" prompt (once) and returns the current state.
     @discardableResult
@@ -39,15 +39,42 @@ enum AppHider {
         NSWorkspace.shared.open(url)
     }
 
+    /// Waits on the app (Accessibility round trips): call it off the main thread.
     /// `logFailure: false` keeps a retry loop from logging the same refusal over and over.
+    ///
+    /// An app that's still launching can't be hidden yet: it doesn't answer
+    /// Accessibility (-25204, cannot complete) and `NSRunningApplication.hide()`
+    /// refuses it. That's expected (the shield covers it and the guard retries
+    /// four times a second), so it isn't logged as a refusal.
     @discardableResult
     static func hide(_ app: NSRunningApplication, logFailure: Bool = true) -> Bool {
-        if hasAccessibility, setHidden(true, app, logFailure: logFailure) { return true }
-        let ok = app.hide()
-        if !ok, logFailure {
-            lockLog.error("hide() refused for \(app.bundleIdentifier ?? "?", privacy: .public); accessibility=\(hasAccessibility)")
+        var axError: AXError?
+        if hasAccessibility {
+            var error = axSetHidden(true, app)
+            // A launched app that's busy (a heavy first draw) gets one short second chance.
+            if error == .cannotComplete, !isStillLaunching(app) {
+                Thread.sleep(forTimeInterval: 0.05)
+                error = axSetHidden(true, app)
+            }
+            if error == .success { return true }
+            axError = error
         }
-        return ok
+        if app.hide() { return true }
+        let id = app.bundleIdentifier ?? "?"
+        let ax = axError.map { "AX error \($0.rawValue)" } ?? "no Accessibility"
+        if isStillLaunching(app) {
+            lockLog.debug("\(id, privacy: .public) not hidden yet: still launching (\(ax, privacy: .public))")
+        } else if logFailure {
+            lockLog.error("Couldn't hide \(id, privacy: .public): \(ax, privacy: .public), and hide() was refused")
+        }
+        return false
+    }
+
+    /// Launched in the last few seconds and not finished launching. Some apps
+    /// never report finishing, so it's only trusted for a short while.
+    static func isStillLaunching(_ app: NSRunningApplication) -> Bool {
+        guard !app.isFinishedLaunching, let launched = app.launchDate else { return false }
+        return Date().timeIntervalSince(launched) < 10
     }
 
     /// Makes AppLock the active app. macOS 14+ often ignores `NSApp.activate()` from
@@ -105,13 +132,17 @@ enum AppHider {
     }
 
     private static func setHidden(_ hidden: Bool, _ app: NSRunningApplication, logFailure: Bool = true) -> Bool {
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        // Never wait long on an app that's hung: the default AX timeout is 6s.
-        AXUIElementSetMessagingTimeout(element, 0.25)
-        let error = AXUIElementSetAttributeValue(element, kAXHiddenAttribute as CFString, hidden as CFBoolean)
+        let error = axSetHidden(hidden, app)
         if error != .success, logFailure {
             lockLog.error("AX hidden=\(hidden) failed for \(app.bundleIdentifier ?? "?", privacy: .public): \(error.rawValue)")
         }
         return error == .success
+    }
+
+    private static func axSetHidden(_ hidden: Bool, _ app: NSRunningApplication) -> AXError {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        // Never wait long on an app that's hung: the default AX timeout is 6s.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        return AXUIElementSetAttributeValue(element, kAXHiddenAttribute as CFString, hidden as CFBoolean)
     }
 }

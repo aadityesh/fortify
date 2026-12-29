@@ -3,6 +3,14 @@ import AppKit
 /// True while Xcode renders SwiftUI previews (used to skip Touch ID prompts there).
 let isRunningForPreviews = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
 
+/// True while a Debug build renders the screenshots (scripts/screenshots.sh):
+/// Accessibility and Touch ID then read as available, like on a set-up Mac.
+#if DEBUG
+let isRenderingScreenshots = CommandLine.arguments.contains("--render-screenshots")
+#else
+let isRenderingScreenshots = false
+#endif
+
 extension AppState {
     /// A state for previews, already in the given phase and with the app list loaded.
     @MainActor

@@ -98,16 +98,18 @@ struct IconButton: View {
 
 struct Keycap: View {
     let text: String
+    var foreground: Color = Palette.textSecondary
+    var border: Color = Palette.border
 
     var body: some View {
         Text(text)
             .font(Typo.mono)
-            .foregroundStyle(Palette.textSecondary)
+            .foregroundStyle(foreground)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Palette.border)
+                    .strokeBorder(border)
             )
     }
 }
@@ -155,11 +157,14 @@ struct SettingsSection<Content: View>: View {
 struct SettingsRow<Accessory: View>: View {
     let title: String
     let subtitle: String
+    /// Shown under the subtitle in amber, e.g. a choice that doesn't work out.
+    var warning: String?
     @ViewBuilder let accessory: Accessory
 
-    init(title: String, subtitle: String, @ViewBuilder accessory: () -> Accessory) {
+    init(title: String, subtitle: String, warning: String? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
         self.subtitle = subtitle
+        self.warning = warning
         self.accessory = accessory()
     }
 
@@ -171,6 +176,12 @@ struct SettingsRow<Accessory: View>: View {
                     .font(Typo.caption)
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(Typo.caption)
+                        .foregroundStyle(Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer()
             accessory

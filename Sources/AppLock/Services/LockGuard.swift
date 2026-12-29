@@ -26,6 +26,8 @@ final class LockGuard {
     var lockedIDs: () -> Set<String> = { [] }
     /// The locked apps that must be hidden right now (enforced, not unlocked).
     var guardedIDs: () -> Set<String> = { [] }
+    /// "Show the app's name and icon" on the card; off, the shield and covers hide them too.
+    var showsApp: () -> Bool = { true }
     /// A guarded app is frontmost or its cover was clicked: the user wants it.
     var onAttempt: (NSRunningApplication) -> Void = { _ in }
 
@@ -117,7 +119,7 @@ final class LockGuard {
         shieldTarget = app.processIdentifier
         shieldHeldAt = Date()
         shieldCardClosed = false
-        shield.show(for: app)
+        shield.show(for: app, showsApp: showsApp())
     }
 
     /// The app whose card is up.
@@ -288,7 +290,7 @@ final class LockGuard {
         for app in apps where settled {
             let pid = app.processIdentifier
             for window in windows[pid] ?? [] where Self.isFullScreen(window.bounds, screenSizes) && spaceCovers[window.id] == nil {
-                let cover = CoverWindow(frame: Self.appKitFrame(window.bounds), app: app, spaceBound: true) { [weak self] in
+                let cover = CoverWindow(frame: Self.appKitFrame(window.bounds), app: app, showsApp: showsApp(), spaceBound: true) { [weak self] in
                     self?.onAttempt(app)
                 }
                 cover.setArmed(guardedPIDs.contains(pid))
@@ -401,11 +403,14 @@ final class LockGuard {
         let logFailure = !refusalLogged.contains(pid)
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let hidden = AppHider.hide(app, logFailure: logFailure)
+            // Still launching isn't a refusal (nothing was logged): the real
+            // one, if it comes once the app is up, still gets its log line.
+            let launching = !hidden && AppHider.isStillLaunching(app)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.hidesInFlight.remove(pid)
-                    if hidden { self.refusalLogged.remove(pid) } else { self.refusalLogged.insert(pid) }
+                    if hidden { self.refusalLogged.remove(pid) } else if !launching { self.refusalLogged.insert(pid) }
                 }
             }
         }
@@ -421,7 +426,7 @@ final class LockGuard {
             return
         }
         lockLog.notice("Covering a window of \(app.bundleIdentifier ?? "?", privacy: .public)")
-        let cover = CoverWindow(frame: frame, app: app) { [weak self] in
+        let cover = CoverWindow(frame: frame, app: app, showsApp: showsApp()) { [weak self] in
             self?.onAttempt(app)
         }
         cover.orderFrontRegardless()
@@ -507,7 +512,7 @@ private final class CoverWindow: NSPanel {
 
     /// `spaceBound`: stays on the Space it's first shown on (a full-screen
     /// app's own Space) instead of following the user to every Space.
-    init(frame: NSRect, app: NSRunningApplication, spaceBound: Bool = false, onClick: @escaping () -> Void) {
+    init(frame: NSRect, app: NSRunningApplication, showsApp: Bool, spaceBound: Bool = false, onClick: @escaping () -> Void) {
         self.onClick = onClick
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = true
@@ -520,14 +525,15 @@ private final class CoverWindow: NSPanel {
             : [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        let identity = ShieldView.identity(of: app, showsApp: showsApp)
         if spaceBound || NSScreen.screens.contains(where: { $0.frame.size == frame.size }) {
             // Seen while sliding to or from a full-screen Space, next to the shield: same look.
             let view = ShieldView()
-            view.update(name: app.localizedName ?? "", icon: app.icon)
+            view.update(name: identity.name, icon: identity.icon)
             view.onClick = onClick
             contentView = view
         } else {
-            contentView = CoverView(app: app)
+            contentView = CoverView(name: identity.name, icon: identity.icon)
         }
     }
 
@@ -553,11 +559,11 @@ private final class CoverWindow: NSPanel {
 }
 
 private final class CoverView: NSView {
-    init(app: NSRunningApplication) {
+    init(name: String, icon image: NSImage?) {
         super.init(frame: .zero)
-        let icon = NSImageView(image: app.icon ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)!)
+        let icon = NSImageView(image: image ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)!)
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let label = NSTextField(labelWithString: "\(app.localizedName ?? "This app") is locked · click to unlock")
+        let label = NSTextField(labelWithString: "\(name) is locked · click to unlock")
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.textColor = ShieldView.secondaryText
         label.translatesAutoresizingMaskIntoConstraints = false

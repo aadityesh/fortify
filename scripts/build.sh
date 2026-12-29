@@ -45,7 +45,26 @@ xcodebuild -project AppLock.xcodeproj -scheme AppLock -configuration Release \
     -derivedDataPath "$DERIVED" -allowProvisioningUpdates -quiet \
     ONLY_ACTIVE_ARCH=NO "${signing[@]}" build >&2  # universal: Apple silicon and Intel
 
+BUILT="$DERIVED/Build/Products/Release/Fortify App Lock.app"
+
+# Sparkle (updates) comes ad-hoc signed. Notarization needs every piece of code
+# signed with the app's identity, hardened and timestamped, innermost first,
+# and then the app itself again. Done here, outside iCloud (see DERIVED).
+SPARKLE="$BUILT/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$SPARKLE" ]]; then
+    # Fortify isn't sandboxed, so Sparkle never uses its XPC services. Fewer
+    # helpers in the bundle: less to sign and less that can run.
+    rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
+    sign=(codesign --force --sign "$SIGN_IDENTITY" --options runtime)
+    [[ "$SIGN_IDENTITY" != "-" ]] && sign+=(--timestamp)
+    "${sign[@]}" "$SPARKLE/Versions/B/Autoupdate" >&2
+    "${sign[@]}" "$SPARKLE/Versions/B/Updater.app" >&2
+    "${sign[@]}" "$SPARKLE" >&2
+    "${sign[@]}" --preserve-metadata=entitlements "$BUILT" >&2
+    codesign --verify --deep --strict "$BUILT" >&2
+fi
+
 rm -rf "$OUT"
 mkdir -p "$OUT"
-ditto --noextattr --norsrc "$DERIVED/Build/Products/Release/Fortify App Lock.app" "$OUT/Fortify App Lock.app"
+ditto --noextattr --norsrc "$BUILT" "$OUT/Fortify App Lock.app"
 echo "$OUT/Fortify App Lock.app"

@@ -6,7 +6,7 @@
 
 <p align="center">
   Lock any app on your Mac behind Touch ID or a PIN.<br>
-  Free, open source, and nothing ever leaves your Mac.
+  Free, open source, and private: nothing leaves your Mac unless you choose to share anonymous usage.
 </p>
 
 <p align="center">
@@ -59,8 +59,12 @@ is optional.
 
 ## Privacy
 
-- **No network access.** No account, no analytics, no telemetry, no update
-  checks. Fortify never connects to the internet.
+- **No account, no tracking, no update checks.** Fortify only connects to
+  the internet if you choose to share anonymous usage reports. It's off
+  unless you turn it on: Fortify asks once, and you can change it in
+  Settings → Privacy. Reports never include which apps you lock, your name
+  or your PIN. [Every field that's sent](docs/TELEMETRY.md) is listed, and
+  the [server code](telemetry) is in this repo.
 - **Your PIN is never stored.** Only a salted PBKDF2-SHA256 hash is kept, in the
   app's preferences on your Mac.
 - **Accessibility permission** lets Fortify hide locked apps and notice when an

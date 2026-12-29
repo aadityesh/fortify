@@ -31,6 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if isRenderingScreenshots {
+            ScreenshotStudio.run(state: state)
+            return
+        }
+        #endif
         // Accessibility calls are synchronous; the default 6s timeout would let one
         // hung app freeze Fortify (and the lock card) for seconds at a time.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
@@ -47,6 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         monitor.onWillPresentCard = { [weak self] in self?.closeWindowOnOtherSpace() }
         monitor.start()
         self.monitor = monitor
+        Telemetry.shared.start(state: state)
+        Updater.shared.start(state: state)
+        // An update chosen while Fortify is locked waits for Touch ID or the PIN.
+        NotificationCenter.default.addObserver(forName: .fortifyShowMainWindow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showMainWindow() }
+        }
 
         installSlashShortcut()
 
@@ -59,8 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             MainActor.assumeIsolated { self?.state.allowQuit = true }
         }
 
+        // The login item starts Fortify at sign-in. "Reopen windows when logging
+        // back in" would start it too, and that launch isn't marked as a login
+        // launch, so it showed the window and asked for the PIN at every start.
+        if LoginItem.isEnabled { NSApp.disableRelaunchOnLogin() }
+
         if state.store.hasPIN && launchedAsLoginItem {
             // Silent start: no window, no Dock icon, just guarding.
+            lockLog.notice("Started at login: no window")
             NSApp.setActivationPolicy(.accessory)
         } else {
             showMainWindow()
@@ -143,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 600, height: 560)
+        window.minSize = NSSize(width: RootView.minWidth, height: 560)
         window.delegate = self
         window.contentView = NSHostingView(rootView: RootView().environment(state))
         window.center()
@@ -159,6 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func openSettings(_ sender: Any?) {
+        // A quit asked for while locked is called off: the user now wants Settings.
+        state.quitAfterUnlock = false
         showMainWindow()
         state.showSettings = true
     }
@@ -187,6 +207,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === statusItem?.menu else { return }
         menu.removeAllItems()
+        if let version = Updater.shared.availableVersion {
+            let update = menuItem("Update to \(AppInfo.name) \(version)…", #selector(checkForUpdates(_:)))
+            // Green, like "ready"; an image in a menu title isn't tinted for dark menus.
+            let style = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+                .applying(.init(paletteColors: [.white, .systemGreen]))
+            if let icon = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(style) {
+                update.attributedTitle = Self.menuTitle(update.title, icon: icon)
+            }
+            menu.addItem(update)
+            menu.addItem(.separator())
+        }
         menu.addItem(menuItem("Open \(AppInfo.name)", #selector(menuOpen)))
         menu.addItem(.separator())
         // Locking is always safe, so these work while Fortify is locked too.
@@ -196,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             for app in unlocked {
                 let item = menuItem("Lock \(app.localizedName ?? app.bundleIdentifier ?? "App")", #selector(menuLockApp(_:)))
                 item.representedObject = app
-                item.image = Self.menuIcon(for: app)
+                if let icon = Self.menuIcon(for: app) { item.attributedTitle = Self.menuTitle(item.title, icon: icon) }
                 menu.addItem(item)
             }
             menu.addItem(.separator())
@@ -212,13 +244,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func menuLockApp(_ sender: NSMenuItem) {
         guard let app = sender.representedObject as? NSRunningApplication else { return }
+        Telemetry.shared.count(.lockAppMenu)
         monitor?.lock(app)
     }
 
+    /// The app's icon as plain 16pt bitmaps (1x and 2x). `NSRunningApplication.icon`
+    /// is an IconServices image: 32 lazily drawn reps up to 2048px (~54MB when
+    /// archived), so render the pixels here and hand the menu only those.
     private static func menuIcon(for app: NSRunningApplication) -> NSImage? {
-        guard let icon = app.icon?.copy() as? NSImage else { return nil }
-        icon.size = NSSize(width: 16, height: 16)
-        return icon
+        let source = app.icon ?? app.bundleURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        guard let source else { return nil }
+        let size = NSSize(width: 16, height: 16)
+        let image = NSImage(size: size)
+        for scale in [1.0, 2.0] {
+            var rect = NSRect(origin: .zero, size: size)
+            guard let pixels = source.cgImage(
+                forProposedRect: &rect, context: nil, hints: [.ctm: AffineTransform(scale: scale)]
+            ) else { continue }
+            let rep = NSBitmapImageRep(cgImage: pixels)
+            rep.size = size
+            image.addRepresentation(rep)
+        }
+        return image.representations.isEmpty ? nil : image
+    }
+
+    /// The title with the icon in front of it. macOS 27 draws no
+    /// `NSMenuItem.image` in this menu (an SF Symbol neither), but it draws
+    /// an image inside the title. `title` stays plain text for VoiceOver.
+    private static func menuTitle(_ title: String, icon: NSImage) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0)
+        let attachment = NSTextAttachment()
+        attachment.image = icon
+        attachment.bounds = CGRect(x: 0, y: (font.capHeight - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        let text = NSMutableAttributedString(attachment: attachment)
+        text.append(NSAttributedString(string: "  " + title, attributes: [.font: font]))
+        return text
     }
 
     /// Prints a shortcut next to a menu item, as macOS menus do.
@@ -263,12 +323,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return item
     }
 
-    @objc private func menuOpen() { showMainWindow() }
+    /// Sparkle's window: the update with its notes and Install, or "up to date".
+    /// Installing quits Fortify, so while it's locked that waits for unlock.
+    @objc func checkForUpdates(_ sender: Any?) {
+        Updater.shared.checkForUpdates()
+    }
+
+    @objc private func menuOpen() {
+        // As with Settings…: opening Fortify calls off a quit asked for while locked.
+        state.quitAfterUnlock = false
+        showMainWindow()
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(focusSearch(_:)):
             return canFocusSearch
+        case #selector(checkForUpdates(_:)):
+            return Updater.shared.isAvailable
         default:
             break
         }
@@ -276,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func menuLockNow() {
+        Telemetry.shared.count(.lockAllMenu)
         monitor?.relockAll()
         state.lock(reason: "Lock All Apps Now")
     }
@@ -324,9 +397,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
            event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem {
             return true
         }
-        // Do not infer a login launch from Finder's launch time: a normal manual
-        // launch soon after sign-in must still show the app window.
+        // macOS doesn't always mark a login item's launch. With Start at login
+        // on, a launch right after sign-in is the login item's: had the user
+        // opened Fortify by hand, the login item would already be running and
+        // the window would come from reopen instead.
+        if LoginItem.isEnabled, let signIn = consoleSignInDate(), Date().timeIntervalSince(signIn) < 90 {
+            return true
+        }
         return false
+    }
+
+    /// When this user last signed in at the Mac's own screen (utmpx, as `last` shows).
+    private static func consoleSignInDate() -> Date? {
+        let user = NSUserName()
+        var latest: Date?
+        setutxent()
+        defer { endutxent() }
+        while let entry = getutxent() {
+            var record = entry.pointee
+            guard record.ut_type == USER_PROCESS else { continue }
+            let line = withUnsafeBytes(of: &record.ut_line) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let name = withUnsafeBytes(of: &record.ut_user) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            guard line == "console", name == user else { continue }
+            let date = Date(timeIntervalSince1970: TimeInterval(record.ut_tv.tv_sec))
+            if latest.map({ date > $0 }) ?? true { latest = date }
+        }
+        return latest
     }
 
     private static func buildMainMenu(target: AppDelegate) -> NSMenu {
@@ -334,6 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About \(AppInfo.name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updates = appMenu.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
+        updates.target = target
         appMenu.addItem(.separator())
         let settings = appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: ",")
         settings.target = target

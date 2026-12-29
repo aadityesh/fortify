@@ -29,6 +29,7 @@ enum Biometrics {
 
     /// Asks coreauthd, so read it once per screen or card, not on every redraw.
     static var status: Status {
+        if isRenderingScreenshots { return .ready }
         let context = LAContext()
         var error: NSError?
         if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) { return .ready }

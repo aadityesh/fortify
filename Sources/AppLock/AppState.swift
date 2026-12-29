@@ -68,6 +68,22 @@ final class AppState {
         didSet { UserDefaults.standard.set(categoryOverrides, forKey: "appCategories") }
     }
 
+    /// This version's notes, bundled as WhatsNew.json.
+    @ObservationIgnored let releaseNotes: ReleaseNotes? = Bundle.main
+        .url(forResource: "WhatsNew", withExtension: "json")
+        .flatMap { try? Data(contentsOf: $0) }
+        .flatMap(ReleaseNotes.decode)
+
+    /// Fortify was just updated: show What's New (then the support page) the
+    /// next time the window is unlocked.
+    var showWhatsNew = false
+
+    /// What's New was read or skipped; it won't show again for this version.
+    func finishWhatsNew() {
+        UserDefaults.standard.set(Updater.currentVersion, forKey: WhatsNew.lastSeenKey)
+        showWhatsNew = false
+    }
+
     init() {
         let name = UserDefaults.standard.string(forKey: "userName") ?? ""
         userName = name
@@ -80,6 +96,17 @@ final class AppState {
         // The old "theme" was pinned by the sun/moon button without saying so,
         // which stopped Fortify following the Mac. Everyone starts on System once.
         UserDefaults.standard.removeObject(forKey: "theme")
+
+        let current = Updater.currentVersion
+        let lastSeen = UserDefaults.standard.string(forKey: WhatsNew.lastSeenKey)
+        if store.hasPIN {
+            showWhatsNew = WhatsNew.shouldShow(current: current, lastSeen: lastSeen, isSetUp: true,
+                                               notesVersion: releaseNotes?.version)
+        } else {
+            // A fresh install has nothing new to tell; remember the version so
+            // only a later update shows What's New.
+            UserDefaults.standard.set(current, forKey: WhatsNew.lastSeenKey)
+        }
     }
 
     func applyTheme() {
@@ -122,6 +149,7 @@ final class AppState {
     func completePINReset(pin: String) {
         store.setPIN(pin)
         lockLog.notice("PIN reset with the Mac password (main window)")
+        Telemetry.shared.count(.pinReset)
         didAuthenticate()
     }
 
@@ -134,14 +162,20 @@ final class AppState {
         }
         lockLog.notice("Main window unlocked")
         phase = AppHider.hasAccessibility ? .unlocked : .permissions
+        // An update chosen while locked installs now.
+        Updater.shared.didUnlock()
     }
 
     /// "Lock all".
     func lockAll(_ bundleIDs: [String]) {
+        Telemetry.shared.count(.lockAllInList)
         for id in bundleIDs { store.setLocked(id, true) }
     }
 
     func setLocked(_ bundleID: String, _ locked: Bool) {
+        if store.isLocked(bundleID) != locked {
+            Telemetry.shared.count(locked ? .appLocked : .appUnlocked)
+        }
         store.setLocked(bundleID, locked)
     }
 

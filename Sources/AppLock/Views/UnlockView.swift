@@ -23,7 +23,9 @@ struct UnlockView: View {
                 Text(state.greeting)
                     .font(Typo.display(34))
                     .multilineTextAlignment(.center)
-                Text(state.quitAfterUnlock ? "Unlock to quit Fortify." : "Type your PIN to unlock Fortify.")
+                Text(state.quitAfterUnlock ? "Unlock to quit Fortify."
+                     : Updater.shared.installWaiting ? "Unlock to install the update. Fortify restarts once it's in."
+                     : "Type your PIN to unlock Fortify.")
                     .font(Typo.body)
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -139,8 +141,12 @@ struct UnlockView: View {
                     lockLog.notice("Ignored Touch ID for Fortify's window: it isn't showing")
                     return
                 }
+                Telemetry.shared.count(.unlockMainTouchID)
                 state.didAuthenticate()
-            case .noMatch, .failed, .cancelled: error = "Touch ID didn't work. Use your PIN."
+            case .noMatch, .failed:
+                Telemetry.shared.count(.touchIDFailed)
+                error = "Touch ID didn't work. Use your PIN."
+            case .cancelled: error = "Touch ID didn't work. Use your PIN."
             case .interrupted: break
             }
         }
@@ -169,6 +175,7 @@ struct UnlockView: View {
             let result = await state.store.verify(value, app: "Fortify")
             switch result {
             case .accepted:
+                Telemetry.shared.count(.unlockMainPIN)
                 state.didAuthenticate()
             case .rejected:
                 pin = ""
@@ -176,7 +183,7 @@ struct UnlockView: View {
                 withAnimation(.linear(duration: 0.4)) { attempts += 1 }
             case .lockedOut(let seconds):
                 pin = ""
-                error = "Too many attempts. Try again in \(seconds) seconds."
+                error = "Too many attempts. Try again in \(Plural.count(seconds, "second"))."
             }
             isVerifyingPIN = false
         }

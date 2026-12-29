@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 enum PINVerification {
@@ -22,6 +22,9 @@ final class LockStore {
         static let lockAllShortcut = "lockAllShortcut"
         static let cardShowsApp = "cardShowsApp"
         static let cardMessage = "cardMessage"
+        static let cardBackground = "cardBackground"
+        static let cardImageDim = "cardImageDim"
+        static let cardTextStyle = "cardTextStyle"
         static let useTouchID = "useTouchID"
         static let relockWhenLeaving = "relockWhenLeaving"
         static let awayLockAfter = "awayLockAfter"
@@ -74,6 +77,49 @@ final class LockStore {
         didSet { defaults.set(cardMessage, forKey: Key.cardMessage) }
     }
 
+    /// What fills the expanded lock card.
+    var cardBackground: LockCard.Background {
+        didSet { defaults.set(try? JSONEncoder().encode(cardBackground), forKey: Key.cardBackground) }
+    }
+
+    /// How much the card's picture is darkened (`LockCard.imageDimRange`).
+    var cardImageDim: Double {
+        didSet {
+            let clamped = LockCard.clampedImageDim(cardImageDim)
+            if clamped != cardImageDim { cardImageDim = clamped; return }
+            defaults.set(cardImageDim, forKey: Key.cardImageDim)
+        }
+    }
+
+    /// The card's text color on a color or a picture.
+    var cardTextStyle: LockCard.TextStyle {
+        didSet { defaults.set(cardTextStyle.rawValue, forKey: Key.cardTextStyle) }
+    }
+
+    /// The saved dim and text color, for a lock card shown without a store at hand.
+    nonisolated static var savedCardImageDim: Double {
+        LockCard.clampedImageDim(UserDefaults.standard.object(forKey: Key.cardImageDim) as? Double ?? LockCard.defaultImageDim)
+    }
+
+    nonisolated static var savedCardTextStyle: LockCard.TextStyle {
+        UserDefaults.standard.string(forKey: Key.cardTextStyle).flatMap(LockCard.TextStyle.init) ?? .auto
+    }
+
+    /// The picture chosen for the card, kept even while a color is in use.
+    private(set) var cardBackgroundImage: NSImage?
+
+    /// Copies the picture in and puts it on the card.
+    func setCardBackgroundImage(from url: URL) throws {
+        cardBackgroundImage = try CardBackgroundImage.importImage(from: url)
+        cardBackground = .image
+    }
+
+    func removeCardBackgroundImage() {
+        CardBackgroundImage.remove()
+        cardBackgroundImage = nil
+        if cardBackground == .image { cardBackground = .standard }
+    }
+
     /// Locks the unlocked app in front from anywhere. nil: off.
     var lockShortcut: KeyCombo? {
         didSet {
@@ -113,6 +159,14 @@ final class LockStore {
         awayLockAfter = max(0, defaults.object(forKey: Key.awayLockAfter) as? TimeInterval ?? AwayLock.standard)
         cardShowsApp = defaults.object(forKey: Key.cardShowsApp) as? Bool ?? true
         cardMessage = defaults.string(forKey: Key.cardMessage) ?? ""
+        cardImageDim = Self.savedCardImageDim
+        cardTextStyle = Self.savedCardTextStyle
+        let image = CardBackgroundImage.load()
+        cardBackgroundImage = image
+        let background = defaults.data(forKey: Key.cardBackground)
+            .flatMap { try? JSONDecoder().decode(LockCard.Background.self, from: $0) } ?? .standard
+        // The picture's file is gone: back to the default.
+        cardBackground = background == .image && image == nil ? .standard : background
         defaults.removeObject(forKey: Key.obsoleteLockRules)
         // Never set: the default. Turned off: stored as JSON null.
         lockShortcut = Self.shortcut(defaults.data(forKey: Key.lockShortcut), default: .lockAppDefault)
@@ -189,6 +243,7 @@ final class LockStore {
         failedUnlocks = FailedUnlock.adding(FailedUnlock(date: Date(), app: app), to: failedUnlocks)
         saveFailedUnlocks()
         lockLog.notice("Wrong PIN for \(app, privacy: .public)")
+        Telemetry.shared.count(.wrongPIN)
         guard let delay = pinThrottle.recordFailure(at: uptime) else { return .rejected }
         return .lockedOut(seconds: Int(delay))
     }

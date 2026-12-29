@@ -19,7 +19,10 @@ final class LockShield {
     private(set) var isUp = false
     /// Bumped by every show and hide; a fade-out that's been overtaken is dropped.
     private var generation = 0
+    /// Bumped each time the shield goes up; a draw check for an older one is dropped.
+    private var raise = 0
     private var shownPID: pid_t?
+    private var shownRevealing = true
     private var content: (name: String, icon: NSImage?) = ("", nil)
 
     /// Above app windows, the menu bar and the Dock; below the lock card and the
@@ -35,25 +38,57 @@ final class LockShield {
         }
     }
 
-    /// Covers every display at once.
-    func show(for app: NSRunningApplication) {
+    /// Covers every display at once. `showsApp` off: the shield doesn't say
+    /// which app it is, like the card.
+    func show(for app: NSRunningApplication, showsApp: Bool) {
         generation += 1
-        if shownPID != app.processIdentifier {
+        if shownPID != app.processIdentifier || shownRevealing != showsApp {
             shownPID = app.processIdentifier
-            content = (app.localizedName ?? "This app", app.icon)
+            shownRevealing = showsApp
+            content = ShieldView.identity(of: app, showsApp: showsApp)
             for panel in panels { panel.shieldView.update(name: content.name, icon: content.icon) }
         }
+        orderIn()
+        if !isUp {
+            isUp = true
+            raise += 1
+            lockLog.notice("Shield up for \(app.bundleIdentifier ?? "?", privacy: .public)")
+            checkDrawn(raise: raise, attempt: 1)
+        }
+    }
+
+    private func orderIn() {
         for panel in panels {
+            // A fade-out still running would otherwise finish at 0 over this.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                panel.animator().alphaValue = 1
+            }
             panel.alphaValue = 1
             panel.orderFrontRegardless()
         }
         // AppKit sends window changes to WindowServer when the run loop pass
         // ends, after the card has been built (~40ms). Send them now.
         CATransaction.flush()
-        if !isUp {
-            isUp = true
-            lockLog.notice("Shield up for \(app.bundleIdentifier ?? "?", privacy: .public)")
+    }
+
+    /// Once seen: the log said "Shield up" but WindowServer never put the
+    /// panel on screen, for the life of that process. If it isn't drawn
+    /// shortly after going up, its windows are made again (as the card's are).
+    private func checkDrawn(raise: Int, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            // Nothing of ours is drawn over the login window; that's expected.
+            guard let self, self.isUp, self.raise == raise, !self.isDrawn, !Self.screenIsLocked else { return }
+            lockLog.error("Shield isn't being drawn; making its windows again (\(attempt))")
+            for panel in self.panels { panel.orderOut(nil) }
+            self.build()
+            self.orderIn()
+            if attempt < 3 { self.checkDrawn(raise: raise, attempt: attempt + 1) }
         }
+    }
+
+    private static var screenIsLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     /// Fades out, so an app that was just unlocked appears smoothly.
@@ -182,6 +217,12 @@ final class ShieldView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+    }
+
+    /// What the shield and covers show for a locked app: its name and icon, or,
+    /// with "Show the app's name and icon" off, "This app" and Fortify's icon.
+    static func identity(of app: NSRunningApplication, showsApp: Bool) -> (name: String, icon: NSImage?) {
+        showsApp ? (app.localizedName ?? "This app", app.icon) : ("This app", NSApp.applicationIconImage)
     }
 
     func update(name: String, icon image: NSImage?) {
