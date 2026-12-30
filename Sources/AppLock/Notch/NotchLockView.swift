@@ -142,6 +142,16 @@ struct NotchLockView: View {
             .frame(width: area.width / scale, height: area.height / scale)
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: area.width, height: area.height, alignment: .topLeading)
+            // On top of the scaled content, never inside it (see `TouchIDSlot`).
+            .overlayPreferenceValue(TouchIDSlot.self) { slot in
+                GeometryReader { proxy in
+                    if let slot {
+                        let frame = proxy[slot]
+                        TouchIDGlyph(session: model.biometrics, controlSize: .small)
+                            .position(x: frame.midX.rounded(), y: frame.midY.rounded())
+                    }
+                }
+            }
     }
 
     private var content: some View {
@@ -205,7 +215,8 @@ struct NotchLockView: View {
                 if model.biometricsAvailable, model.mode == .unlock {
                     Group {
                         if model.settled, model.biometrics.context != nil {
-                            TouchIDGlyph(session: model.biometrics, controlSize: .small)
+                            Color.clear
+                                .anchorPreference(key: TouchIDSlot.self, value: .bounds) { $0 }
                         } else {
                             Image(systemName: "touchid")
                                 .font(.system(size: 15))
@@ -270,6 +281,18 @@ struct NotchLockView: View {
             : "Type a new \(model.pinLength)-digit PIN"
         case .confirmNewPIN: "Type the new PIN again"
         }
+    }
+}
+
+/// Where the live Touch ID glyph goes on the card. The glyph itself is drawn
+/// outside the card's `scaleEffect`: under a scale, macOS rounds the glyph's
+/// inner view to whole pixels, it no longer matches the glyph's own size, and
+/// LocalAuthentication cancels the request at once ("View did layout with
+/// invalid dimensions"). Touch ID then never worked on Small, Medium or Large.
+private struct TouchIDSlot: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }
 
