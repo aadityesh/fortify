@@ -857,7 +857,7 @@ struct SettingsView: View {
         guard seconds > 0 else {
             return "Unlocked apps stay unlocked however long you're away from your Mac."
         }
-        return "After \(DurationText.text(seconds)) with no keyboard, mouse or trackpad use, every unlocked app and \(AppInfo.name) lock again."
+        return "After \(DurationText.text(seconds)) with no keyboard, mouse or trackpad use, every unlocked app and \(AppInfo.name) lock again. A call using the camera or microphone counts as being here."
     }
 
     // MARK: - Away time

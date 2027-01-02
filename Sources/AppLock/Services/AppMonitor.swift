@@ -27,6 +27,11 @@ final class AppMonitor {
     private var idleTimer: Timer?
     /// The away time has passed in this idle stretch; reset on input.
     private var awayHandled = false
+    /// When a call (camera or microphone in use) was last seen while the Mac
+    /// had no input; the away time counts from here too.
+    private var lastCallSeen: Date?
+    /// A call is holding off the away lock; logged when this changes.
+    private var holdingForCall = false
     /// Sleep or screen lock: AppLock's own window should lock too.
     var onSessionLocked: () -> Void = {}
     /// Away from the Mac for the away time: AppLock's own window locks too.
@@ -169,17 +174,36 @@ final class AppMonitor {
 
     /// Every 5s: once the Mac has had no input for the away time, every
     /// unlocked app locks, and so does Fortify's own window. Once per idle stretch.
+    /// A call (camera or microphone in use) counts as being there: nobody
+    /// touches the keyboard on a video call.
     private func checkAway() {
         let idle = CGEventSource.secondsSinceLastEventType(
             .combinedSessionState, eventType: CGEventType(rawValue: ~0)!
         )
-        guard AwayLock.isDue(idleSeconds: idle, after: store.awayLockAfter) else {
+        let threshold = store.awayLockAfter
+        // Only asked once input alone would lock, so calls cost nothing otherwise.
+        if AwayLock.isDue(idleSeconds: idle, after: threshold) {
+            let onCall = CallDetector.isCallInProgress()
+            if onCall { lastCallSeen = Date() }
+            if onCall != holdingForCall {
+                holdingForCall = onCall
+                if onCall {
+                    lockLog.notice("No input for \(Int(idle))s, but a camera or microphone is in use: not locking during the call")
+                } else {
+                    lockLog.notice("The call ended; locking if there's still no input after the away time")
+                }
+            }
+        }
+        let away = AwayLock.awaySeconds(
+            sinceInput: idle, sinceCall: lastCallSeen.map { Date().timeIntervalSince($0) }
+        )
+        guard AwayLock.isDue(idleSeconds: away, after: threshold) else {
             awayHandled = false
             return
         }
         guard !awayHandled else { return }
         awayHandled = true
-        lockLog.notice("Away from the Mac for \(Int(idle))s: locking every app")
+        lockLog.notice("Away from the Mac for \(Int(away))s: locking every app")
         lockEveryUnlockedApp(because: "away from the Mac")
         onAway()
     }

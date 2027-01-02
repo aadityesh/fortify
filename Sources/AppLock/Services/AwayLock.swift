@@ -17,6 +17,15 @@ enum AwayLock {
         threshold > 0 && idleSeconds >= threshold
     }
 
+    /// How long the user has seemed away: since their last input, or since a
+    /// call (camera or microphone in use) was last seen, whichever is sooner.
+    /// On a video call nobody touches the keyboard, but they're there; and the
+    /// full away time starts again when the call ends.
+    static func awaySeconds(sinceInput: TimeInterval, sinceCall: TimeInterval?) -> TimeInterval {
+        guard let sinceCall else { return sinceInput }
+        return min(sinceInput, max(0, sinceCall))
+    }
+
     static func isPreset(_ seconds: TimeInterval) -> Bool { presets.contains(seconds) }
 
     /// Typed minutes as seconds, kept in range.

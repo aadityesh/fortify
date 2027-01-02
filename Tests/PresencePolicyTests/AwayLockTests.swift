@@ -13,6 +13,20 @@ final class AwayLockTests: XCTestCase {
         XCTAssertTrue(AwayLock.isDue(idleSeconds: 300, after: 300))
     }
 
+    func testACallCountsAsBeingThere() {
+        // No call seen: only input counts.
+        XCTAssertEqual(AwayLock.awaySeconds(sinceInput: 600, sinceCall: nil), 600)
+        // On a call now: not away, however long since the last input.
+        XCTAssertEqual(AwayLock.awaySeconds(sinceInput: 3600, sinceCall: 0), 0)
+        XCTAssertFalse(AwayLock.isDue(idleSeconds: AwayLock.awaySeconds(sinceInput: 3600, sinceCall: 0), after: 300))
+        // The call ended 2 minutes ago: the away time restarts from then.
+        XCTAssertEqual(AwayLock.awaySeconds(sinceInput: 900, sinceCall: 120), 120)
+        // Input since the call: input counts.
+        XCTAssertEqual(AwayLock.awaySeconds(sinceInput: 30, sinceCall: 400), 30)
+        // Away for the full time after the call: locks.
+        XCTAssertTrue(AwayLock.isDue(idleSeconds: AwayLock.awaySeconds(sinceInput: 1200, sinceCall: 300), after: 300))
+    }
+
     func testCustomMinutesAreKeptInRange() {
         XCTAssertEqual(AwayLock.customSeconds(minutes: 12), 720)
         XCTAssertEqual(AwayLock.customSeconds(minutes: 0), 60)
